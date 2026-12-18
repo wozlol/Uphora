@@ -359,10 +359,12 @@ final class EditorTextView: NSTextView {
         let state = (line as NSString).substring(with: m.range(at: 2))
         let r = NSRange(location: box + 1, length: 1)
         let new = state == " " ? "x" : " "
+        breakUndoCoalescing()
         if shouldChangeText(in: r, replacementString: new) {
             textStorage?.replaceCharacters(in: r, with: new)
             didChangeText()
         }
+        breakUndoCoalescing()
         return true
     }
 
@@ -373,9 +375,11 @@ final class EditorTextView: NSTextView {
            !s.contains(" "), !s.contains("\n"),
            let u = URL(string: s), ["http", "https"].contains(u.scheme ?? "") {
             let new = "[\((string as NSString).substring(with: sel))](\(s))"
+            breakUndoCoalescing()
             if shouldChangeText(in: sel, replacementString: new) {
                 textStorage?.replaceCharacters(in: sel, with: new)
                 didChangeText()
+                breakUndoCoalescing()
                 setSelectedRange(NSRange(location: sel.location + (new as NSString).length, length: 0))
             }
             return

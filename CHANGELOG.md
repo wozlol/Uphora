@@ -1,0 +1,23 @@
+# Changelog
+
+## 1.1
+
+- Saving works like other Mac editors. The file changes only when you Save, and closing with unsaved changes asks first.
+- Save As and Duplicate make a copy and leave the original file as it was on disk.
+- File > Autosave saves a named file one second after you stop typing. It is off by default.
+- When another app changes an open file, Uphora asks whether to reload it. File > Reload Changed Files sets Ask, Always or Never, and Remember My Choice in the question sets it too. A window with unsaved typing keeps it.
+- Tabs. New and opened files join the front window as tabs, with New Tab (Cmd-T), the + button, Ctrl-Tab, Move Tab to New Window and Merge All Windows. The tab bar always shows, so a window can be dragged onto it to become a tab. Window > Open Files in Tabs turns this off.
+- Reopen your files. Quitting with two or more files open asks whether to reopen them next time. Window > Reopen Files sets Ask When Quitting, Always or Never. After a force quit, crash or restart they come back in the same windows and tabs.
+- Closing the last window quits Uphora and asks about reopening its files. File > Quit When Last Window Closes turns this off.
+- Formatting in a plain text file offers to save it as a Markdown file next to it, opens that in the same tab and applies the formatting. View > Markdown Styling in Text Files styles text files in place instead.
+- Drop text files on the tab bar to open them as new tabs.
+- Undo and Redo restore the exact text after table, list and format actions. Fixed a table mix-up and a crash when undoing table changes.
+- Typing right after a Save now marks the window as edited.
+- Open Recent, Page Setup, Print and Bring All to Front.
+- Help menu and an About window with links to the source code, issues and woz.lol.
+- Files that open as Mac Roman text are saved back as Mac Roman.
+- Installer disk image with drag to Applications.
+
+## 1.0
+
+- First release. Live Markdown styling, toolbar and Format menu, lists, tables, images, checkboxes, links, GitHub View with themes, word wrap and text size.

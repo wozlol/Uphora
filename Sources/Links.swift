@@ -1,5 +1,12 @@
 import AppKit
 
+enum Links {
+    static let site = "https://woz.lol"
+    static let repo = "https://github.com/wozlol/Uphora"
+    static let help = "https://github.com/wozlol/Uphora#readme"
+    static let issues = "https://github.com/wozlol/Uphora/issues"
+}
+
 private func githubSlug(_ raw: String) -> String {
     var t = raw.replacingOccurrences(of: "\\[([^\\]]*)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
     t = t.replacingOccurrences(of: "[*`~]", with: "", options: .regularExpression)

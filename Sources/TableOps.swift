@@ -96,6 +96,7 @@ extension EditorController {
     // MARK: menu and toolbar actions
 
     @objc func fmtTable(_ s: Any?) {
+        guard markdownReady(#selector(fmtTable(_:)), s) else { return }
         guard tableContext() == nil else { return }
         let m = TableModel(rows: [["Column 1", "Column 2", "Column 3"], ["", "", ""], ["", "", ""]], aligns: [.none, .none, .none])
         let (str, cells) = Table.render(m, maxChars: tableMaxChars)
@@ -207,6 +208,7 @@ extension EditorController {
     // MARK: images
 
     @objc func fmtImage(_ s: Any?) {
+        guard markdownReady(#selector(fmtImage(_:)), s) else { return }
         guard let win = window else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]

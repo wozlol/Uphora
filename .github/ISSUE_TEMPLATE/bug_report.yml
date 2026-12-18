@@ -1,0 +1,38 @@
+name: Bug Report
+description: Something in Uphora does not work as expected.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Uphora Version
+      description: Uphora > About Uphora.
+      placeholder: "1.1"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS Version
+      placeholder: "macOS 15.2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What you did, one step per line.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What Happened and What You Expected
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: Sample Text
+      description: Optional. A short piece of the file that shows the problem.
+      render: markdown
