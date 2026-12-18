@@ -1,8 +1,10 @@
 import AppKit
+import UniformTypeIdentifiers
 
 extension Notification.Name {
     static let prefsChanged = Notification.Name("UphoraPrefsChanged")
     static let themeChanged = Notification.Name("UphoraThemeChanged")
+    static let autosaveChanged = Notification.Name("UphoraAutosaveChanged")
 }
 
 enum Prefs {
@@ -12,6 +14,38 @@ enum Prefs {
             UserDefaults.standard.set(newValue, forKey: "wrap")
             NotificationCenter.default.post(name: .prefsChanged, object: nil)
         }
+    }
+    static var autosave: Bool {
+        get { UserDefaults.standard.object(forKey: "autosave") as? Bool ?? false }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "autosave")
+            NotificationCenter.default.post(name: .autosaveChanged, object: nil)
+        }
+    }
+    // Window > Open Files in Tabs. On: every new or opened file joins the front window as a tab.
+    // Off: separate windows, following the macOS setting for tabs.
+    static var tabs: Bool {
+        get { UserDefaults.standard.object(forKey: "tabs") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "tabs") }
+    }
+    // File > Quit When Last Window Closes. Closing the last window quits, which asks about reopening its files.
+    static var quitOnLastClose: Bool {
+        get { UserDefaults.standard.object(forKey: "quitOnLastClose") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "quitOnLastClose") }
+    }
+    // View > Markdown Styling in Text Files. Off: .txt and other text files show their plain characters.
+    static var markdownInText: Bool {
+        get { UserDefaults.standard.bool(forKey: "markdownInText") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "markdownInText")
+            NotificationCenter.default.post(name: .prefsChanged, object: nil)
+        }
+    }
+    // File > Reload Changed Files: what happens when another app changes an open file that has no unsaved typing.
+    enum ReloadMode: String { case ask, always, never }
+    static var reloadMode: ReloadMode {
+        get { ReloadMode(rawValue: UserDefaults.standard.string(forKey: "reloadMode") ?? "") ?? .ask }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "reloadMode") }
     }
     static var clickOpensLinks: Bool {
         get { UserDefaults.standard.object(forKey: "clickOpensLinks") as? Bool ?? true }
@@ -32,41 +66,146 @@ enum Prefs {
 @objc(MDDocument)
 final class MDDocument: NSDocument {
     var text = ""
+    var encoding: String.Encoding = .utf8
     weak var controller: EditorController?
 
-    override class var autosavesInPlace: Bool { true }
+    // Classic saving: the file changes only on Save, or after a pause when File > Autosave is on.
+    override class var autosavesInPlace: Bool { false }
 
-    var isMarkdown: Bool {
+    private var autosaveTimer: Timer?
+
+    // File > Autosave: a file that already has a name is saved 1 second after the last change.
+    // A new untitled document is never saved by itself.
+    func scheduleAutosave() {
+        autosaveTimer?.invalidate()
+        guard Prefs.autosave, fileURL != nil else { return }
+        autosaveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            self?.autosaveNow()
+        }
+    }
+
+    @objc func autosaveNow() {
+        guard Prefs.autosave, fileURL != nil, isDocumentEdited else { return }
+        save(nil)
+    }
+
+    // Same as TextEdit: close the open typing step at each save, so typing after a save marks the window Edited
+    // and Undo steps back across the save point correctly.
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        controller?.textView.breakUndoCoalescing()
+        super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+    }
+
+    override func close() {
+        autosaveTimer?.invalidate()
+        super.close()
+    }
+
+    // Another app changed the file. File > Reload Changed Files says whether to ask, always reload or never.
+    // A window with unsaved typing keeps it, and Save warns that the file changed.
+    private var askingReload = false
+
+    override func presentedItemDidChange() {
+        super.presentedItemDidChange()
+        DispatchQueue.main.async { [weak self] in self?.fileChangedOnDisk() }
+    }
+
+    func fileChangedOnDisk() {
+        guard !askingReload, let url = fileURL, !isDocumentEdited,
+              let disk = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+              let mine = fileModificationDate, disk > mine,
+              let window = controller?.window else { return }
+        switch Prefs.reloadMode {
+        case .always: reloadFromDisk()
+        case .never: fileModificationDate = disk
+        case .ask:
+            askingReload = true
+            let a = NSAlert()
+            a.messageText = "\(displayName ?? "This File") Changed on Disk"
+            a.informativeText = "Another app changed this file. Reload it to see the new version?"
+            a.addButton(withTitle: "Reload")
+            a.addButton(withTitle: "Keep This Version")
+            a.showsSuppressionButton = true
+            a.suppressionButton?.title = "Remember My Choice"
+            a.beginSheetModal(for: window) { [weak self, weak a] r in
+                guard let self else { return }
+                self.askingReload = false
+                let reload = r == .alertFirstButtonReturn
+                if a?.suppressionButton?.state == .on { Prefs.reloadMode = reload ? .always : .never }
+                if reload { self.reloadFromDisk() } else { self.fileModificationDate = disk }
+            }
+        }
+    }
+
+    private func reloadFromDisk() {
+        guard let url = fileURL, let type = fileType, let c = controller else { return }
+        let selection = c.textView.selectedRange()
+        let origin = c.scroll.contentView.bounds.origin
+        do { try revert(toContentsOf: url, ofType: type) } catch { return }
+        let length = (c.textView.string as NSString).length
+        c.textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+        c.scroll.contentView.scroll(to: origin)
+        c.scroll.reflectScrolledClipView(c.scroll.contentView)
+        c.themeChanged() // redraws the preview when it is showing
+    }
+
+    /// The file is a Markdown file by its name. New untitled documents count as Markdown.
+    var isMarkdownFile: Bool {
         guard let ext = fileURL?.pathExtension.lowercased() else { return true }
         return ["md", "markdown", "mdown", "mkd"].contains(ext)
     }
 
+    /// Gets Markdown styling and the formatting toolbar. Other text files only with View > Markdown Styling in Text Files.
+    var isMarkdown: Bool { isMarkdownFile || Prefs.markdownInText }
+
     override func makeWindowControllers() {
         let c = EditorController(document: self)
         controller = c
+        NotificationCenter.default.addObserver(self, selector: #selector(autosaveNow),
+                                               name: .autosaveChanged, object: nil)
         addWindowController(c)
         c.refresh()
     }
 
     override func data(ofType typeName: String) throws -> Data {
         let s = controller?.textView.string ?? text
-        return Data(s.utf8)
+        guard let d = s.data(using: encoding) else {
+            throw CocoaError(.fileWriteInapplicableStringEncoding)
+        }
+        return d
+    }
+
+    override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
+        guard let tv = controller?.textView else { throw CocoaError(.featureUnsupported) }
+        let info = printInfo
+        info.horizontalPagination = .fit
+        info.isVerticallyCentered = false
+        let op = NSPrintOperation(view: tv, printInfo: info)
+        op.jobTitle = displayName
+        return op
     }
 
     override func read(from data: Data, ofType typeName: String) throws {
-        guard let s = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .macOSRoman) else {
+        if let s = String(data: data, encoding: .utf8) {
+            text = s
+            encoding = .utf8
+        } else if let s = String(data: data, encoding: .macOSRoman) {
+            text = s
+            encoding = .macOSRoman
+        } else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
-        text = s
-        controller?.load(s)
+        controller?.load(text)
     }
 }
 
-final class EditorController: NSWindowController, NSTextViewDelegate {
+final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDelegate {
     let textView: NSTextView
     let scroll: NSScrollView
     var lastActive = NSRange(location: 0, length: 0)
     var stylePopup: NSPopUpButton?
+    var toolbarLook: Bool?
     var formatting = false
     var previewing = false
     let preview: PreviewView
@@ -128,7 +267,13 @@ final class EditorController: NSWindowController, NSTextViewDelegate {
         w.toolbar = makeToolbar()
         w.toolbarStyle = .unified
         shouldCascadeWindows = true
+        w.tabbingIdentifier = "UphoraDocument"
+        w.isRestorable = false // Uphora brings windows back itself, see Session.swift
+        // Tabs off: the window opens on its own, then allows tabs so it can still be dragged onto another window.
+        w.tabbingMode = Prefs.tabs ? .preferred : .disallowed
         tv.delegate = self
+        w.delegate = self
+        w.registerForDraggedTypes([.fileURL])
         tv.openLink = { [weak self] in self?.openLink($0) }
 
         sv.contentView.postsFrameChangedNotifications = true
@@ -140,13 +285,116 @@ final class EditorController: NSWindowController, NSTextViewDelegate {
                                                name: .imageLoaded, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(themeChanged),
                                                name: .themeChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(showTabBar),
+                                               name: NSWindow.didBecomeKeyNotification, object: w)
         load(document.text)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// With Open Files in Tabs on, every window shows its tab bar, even with one tab, so another window
+    /// can be dragged onto it to become a tab. Done once per window group, so View > Hide Tab Bar is respected.
+    static var shownTabBars = NSHashTable<NSWindowTabGroup>.weakObjects()
+
+    // MARK: files dropped on the tab bar, title bar or toolbar open as new tabs in this window
+
+    private func droppedTextFiles(_ info: NSDraggingInfo) -> [URL] {
+        guard let w = window, info.draggingLocation.y > w.contentLayoutRect.maxY else { return [] }
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { u in
+            guard let t = UTType(filenameExtension: u.pathExtension) else { return false }
+            return t.conforms(to: .plainText) || ["md", "markdown", "mdown", "mkd"].contains(u.pathExtension.lowercased())
+        }
+    }
+
+    @objc func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
+        droppedTextFiles(info).isEmpty ? [] : .copy
+    }
+
+    @objc func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        droppedTextFiles(info).isEmpty ? [] : .copy
+    }
+
+    @objc func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        let urls = droppedTextFiles(info)
+        guard let host = window, !urls.isEmpty else { return false }
+        let dc = NSDocumentController.shared
+        var last: NSWindow?
+        for u in urls {
+            if let open = dc.document(for: u) {
+                // Already open: bring its tab forward instead of opening it twice.
+                last = open.windowControllers.first?.window
+                continue
+            }
+            guard let type = try? dc.typeForContents(of: u),
+                  let doc = try? dc.makeDocument(withContentsOf: u, ofType: type) else { NSSound.beep(); continue }
+            dc.addDocument(doc)
+            dc.noteNewRecentDocument(doc)
+            doc.makeWindowControllers()
+            guard let w = doc.windowControllers.first?.window else { continue }
+            w.tabbingMode = .automatic
+            (last?.tabGroup?.windows.contains(host) == true ? last! : host).addTabbedWindow(w, ordered: .above)
+            last = w
+        }
+        last?.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    // MARK: closing the last window
+
+    /// The red button closes the whole window. Cmd-W or a tab's own close button closes one tab.
+    /// When that leaves no Uphora window open, quit instead, so the reopen question covers every tab.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard Prefs.quitOnLastClose, !Session.quitting else { return true }
+        let group = sender.tabGroup?.windows ?? [sender]
+        var wholeWindow = group.count == 1
+        if let e = NSApp.currentEvent, e.type == .leftMouseUp || e.type == .leftMouseDown,
+           let b = sender.standardWindowButton(.closeButton), e.window == sender {
+            wholeWindow = wholeWindow || b.bounds.contains(b.convert(e.locationInWindow, from: nil))
+        }
+        let others = NSDocumentController.shared.documents.flatMap { $0.windowControllers.compactMap { $0.window } }
+            .filter { !group.contains($0) }
+        guard wholeWindow, others.isEmpty else { return true }
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+        return false
+    }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        if !Prefs.tabs { window?.tabbingMode = .automatic }
+        showTabBar()
+    }
+
+    @objc func showTabBar() {
+        // Wait until the window has joined its tabs. Reading tabGroup while a window is still opening
+        // keeps it from joining the front window as a tab.
+        Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+            guard let w = self?.window, w.isVisible, let g = w.tabGroup else { return }
+            if !Prefs.tabs {
+                // Tabs off: a window on its own hides the tab bar, as before.
+                if g.windows.count == 1, g.isTabBarVisible { w.toggleTabBar(nil) }
+                return
+            }
+            guard !EditorController.shownTabBars.contains(g) else { return }
+            EditorController.shownTabBars.add(g)
+            if !g.isTabBarVisible { w.toggleTabBar(nil) }
+        }
+    }
+
+    // The + button in the tab bar and File > New Tab. Always adds a tab, whatever Open Files in Tabs is set to.
+    override func newWindowForTab(_ sender: Any?) {
+        guard let host = window,
+              let doc = try? NSDocumentController.shared.openUntitledDocumentAndDisplay(false) else { return }
+        doc.makeWindowControllers()
+        guard let w = doc.windowControllers.first?.window else { return }
+        w.tabbingMode = .automatic
+        host.addTabbedWindow(w, ordered: .above)
+        w.makeKeyAndOrderFront(nil)
+    }
+
     func load(_ s: String) {
-        textView.string = (mdDocument?.isMarkdown ?? true) ? Table.tidy(s, maxChars: tableMaxChars) : s
+        textView.string = (mdDocument?.isMarkdownFile ?? true) ? Table.tidy(s, maxChars: tableMaxChars) : s
         textView.undoManager?.removeAllActions()
         refresh()
     }
@@ -160,6 +408,7 @@ final class EditorController: NSWindowController, NSTextViewDelegate {
     }
 
     @objc func togglePreview(_ sender: Any?) {
+        guard previewing || markdownReady(#selector(togglePreview(_:)), sender) else { return }
         previewing.toggle()
         if previewing { showPreview() }
         preview.isHidden = !previewing
@@ -218,13 +467,17 @@ final class EditorController: NSWindowController, NSTextViewDelegate {
         ]
         lastActive = (storage.string as NSString).lineRange(for: sel)
         (textView as? EditorTextView)?.markdownMode = mdDocument?.isMarkdown ?? true
+        updateToolbarKind()
         window?.invalidateCursorRects(for: textView)
         updateStyleUI()
     }
 
     func textDidChange(_ notification: Notification) {
-        realignTable()
+        // Undo and Redo put back exact text. Auto-formatting must not edit on top of them.
+        let um = textView.undoManager
+        if !(um?.isUndoing ?? false), !(um?.isRedoing ?? false) { realignTable() }
         restyle()
+        mdDocument?.scheduleAutosave()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -263,16 +516,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSWorkspace.shared.open(Themes.folder)
     }
 
-    func applicationWillFinishLaunching(_ notification: Notification) { buildMenu() }
+    private var restored = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        restored = Session.start()
+    }
+
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { !restored }
+    func applicationWillTerminate(_ notification: Notification) { Session.cleanExit() }
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    @objc func setReloadMode(_ sender: NSMenuItem) {
+        Prefs.reloadMode = [Prefs.ReloadMode.ask, .always, .never][sender.tag]
+    }
+    @objc func setReopenMode(_ sender: NSMenuItem) {
+        Session.mode = [Session.Mode.ask, .always, .never][sender.tag]
+    }
 
     @objc func toggleWrap(_ sender: Any?) { Prefs.wrap.toggle() }
     @objc func toggleClickLinks(_ sender: Any?) { Prefs.clickOpensLinks.toggle() }
+    @objc func toggleAutosave(_ sender: Any?) { Prefs.autosave.toggle() }
+    @objc func toggleQuitOnLastClose(_ sender: Any?) { Prefs.quitOnLastClose.toggle() }
+    @objc func toggleMarkdownInText(_ sender: Any?) { Prefs.markdownInText.toggle() }
+    @objc func toggleTabs(_ sender: Any?) {
+        Prefs.tabs.toggle()
+        for d in NSDocumentController.shared.documents {
+            for wc in d.windowControllers {
+                guard let w = wc.window else { continue }
+                w.tabbingMode = Prefs.tabs ? .preferred : .automatic
+                (wc as? EditorController)?.showTabBar()
+            }
+        }
+    }
+
+    @objc func showAbout(_ sender: Any?) {
+        let credits = NSMutableAttributedString()
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor,
+                                                   .paragraphStyle: center]
+        func text(_ s: String) { credits.append(NSAttributedString(string: s, attributes: base)) }
+        func link(_ s: String, _ url: String) {
+            var a = base
+            a[.link] = URL(string: url)
+            credits.append(NSAttributedString(string: s, attributes: a))
+        }
+        text("A free Markdown and text editor for Mac.\nMade by ")
+        link("woz.lol", Links.site)
+        text("\n\n")
+        link("Source Code", Links.repo)
+        text("  ·  ")
+        link("Report an Issue", Links.issues)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc func openSite(_ sender: Any?) { NSWorkspace.shared.open(URL(string: Links.site)!) }
+    @objc func openHelp(_ sender: Any?) { NSWorkspace.shared.open(URL(string: Links.help)!) }
+    @objc func openIssues(_ sender: Any?) { NSWorkspace.shared.open(URL(string: Links.issues)!) }
     @objc func bigger(_ sender: Any?) { Prefs.size += 1 }
     @objc func smaller(_ sender: Any?) { Prefs.size -= 1 }
     @objc func actualSize(_ sender: Any?) { Prefs.size = 17 }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleWrap(_:)) { item.state = Prefs.wrap ? .on : .off }
+        if item.action == #selector(setReloadMode(_:)) {
+            item.state = [Prefs.ReloadMode.ask, .always, .never][item.tag] == Prefs.reloadMode ? .on : .off
+        }
+        if item.action == #selector(setReopenMode(_:)) {
+            item.state = [Session.Mode.ask, .always, .never][item.tag] == Session.mode ? .on : .off
+        }
+        if item.action == #selector(toggleTabs(_:)) { item.state = Prefs.tabs ? .on : .off }
+        if item.action == #selector(toggleMarkdownInText(_:)) { item.state = Prefs.markdownInText ? .on : .off }
+        if item.action == #selector(toggleQuitOnLastClose(_:)) { item.state = Prefs.quitOnLastClose ? .on : .off }
+        if item.action == #selector(toggleAutosave(_:)) { item.state = Prefs.autosave ? .on : .off }
         if item.action == #selector(toggleClickLinks(_:)) { item.state = Prefs.clickOpensLinks ? .on : .off }
         return true
     }
@@ -298,7 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let main = NSMenu()
 
         let app = submenu(main, "Uphora")
-        add(app, "About Uphora", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        add(app, "About Uphora", #selector(showAbout(_:)), target: self)
         app.addItem(.separator())
         add(app, "Hide Uphora", #selector(NSApplication.hide(_:)), "h")
         add(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
@@ -308,12 +626,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
         let file = submenu(main, "File")
         add(file, "New", #selector(NSDocumentController.newDocument(_:)), "n")
+        add(file, "New Tab", #selector(NSResponder.newWindowForTab(_:)), "t")
         add(file, "Open…", #selector(NSDocumentController.openDocument(_:)), "o")
+        let recent = submenu(file, "Open Recent")
+        add(recent, "Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)))
         file.addItem(.separator())
         add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
         add(file, "Save", #selector(NSDocument.save(_:)), "s")
         add(file, "Save As…", #selector(NSDocument.saveAs(_:)), "S", [.command, .shift])
+        add(file, "Duplicate", #selector(NSDocument.duplicate(_:)), "S", [.command, .shift, .option])
         add(file, "Revert to Saved", #selector(NSDocument.revertToSaved(_:)))
+        add(file, "Autosave", #selector(toggleAutosave(_:)), "", target: self)
+        let reload = submenu(file, "Reload Changed Files")
+        add(reload, "Ask", #selector(setReloadMode(_:)), "", target: self, tag: 0)
+        add(reload, "Always", #selector(setReloadMode(_:)), "", target: self, tag: 1)
+        add(reload, "Never", #selector(setReloadMode(_:)), "", target: self, tag: 2)
+        add(file, "Quit When Last Window Closes", #selector(toggleQuitOnLastClose(_:)), "", target: self)
+        file.addItem(.separator())
+        add(file, "Page Setup…", #selector(NSDocument.runPageLayout(_:)), "P", [.command, .shift])
+        add(file, "Print…", #selector(NSDocument.printDocument(_:)), "p")
 
         let edit = submenu(main, "Edit")
         add(edit, "Undo", Selector(("undo:")), "z")
@@ -331,7 +662,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(edit, "Find Previous", find, "G", [.command, .shift], tag: 3)
 
         let view = submenu(main, "View")
+        add(view, "Show Tab Bar", #selector(NSWindow.toggleTabBar(_:)))
+        add(view, "Show All Tabs", #selector(NSWindow.toggleTabOverview(_:)), "\\", [.command, .shift])
+        view.addItem(.separator())
         add(view, "Word Wrap", #selector(toggleWrap(_:)), "w", [.command, .option], target: self)
+        add(view, "Markdown Styling in Text Files", #selector(toggleMarkdownInText(_:)), "", target: self)
         add(view, "Click Opens Links", #selector(toggleClickLinks(_:)), "", target: self)
         add(view, "GitHub View", #selector(EditorController.togglePreview(_:)), "p", [.command, .option])
         let themes = submenu(view, "GitHub View Theme")
@@ -382,7 +717,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let window = submenu(main, "Window")
         add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
         add(window, "Zoom", #selector(NSWindow.performZoom(_:)))
+        window.addItem(.separator())
+        window.addItem(.separator())
+        add(window, "Show Previous Tab", #selector(NSWindow.selectPreviousTab(_:)), "\t", [.control, .shift])
+        add(window, "Show Next Tab", #selector(NSWindow.selectNextTab(_:)), "\t", .control)
+        add(window, "Move Tab to New Window", #selector(NSWindow.moveTabToNewWindow(_:)))
+        add(window, "Merge All Windows", #selector(NSWindow.mergeAllWindows(_:)))
+        window.addItem(.separator())
+        add(window, "Open Files in Tabs", #selector(toggleTabs(_:)), "", target: self)
+        let reopen = submenu(window, "Reopen Files")
+        add(reopen, "Ask When Quitting", #selector(setReopenMode(_:)), "", target: self, tag: 0)
+        add(reopen, "Always", #selector(setReopenMode(_:)), "", target: self, tag: 1)
+        add(reopen, "Never", #selector(setReopenMode(_:)), "", target: self, tag: 2)
+        window.addItem(.separator())
+        add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
         NSApp.windowsMenu = window
+
+        let help = submenu(main, "Help")
+        add(help, "Uphora Help", #selector(openHelp(_:)), "?", target: self)
+        add(help, "Report an Issue", #selector(openIssues(_:)), target: self)
+        help.addItem(.separator())
+        add(help, "woz.lol", #selector(openSite(_:)), target: self)
+        NSApp.helpMenu = help
 
         NSApp.mainMenu = main
     }

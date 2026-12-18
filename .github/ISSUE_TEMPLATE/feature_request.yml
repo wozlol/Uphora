@@ -1,0 +1,11 @@
+name: Idea
+description: Suggest something that would make Uphora better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What you would like Uphora to do, and what it would help you with.
+    validations:
+      required: true

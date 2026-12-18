@@ -51,9 +51,12 @@ extension EditorController {
     // MARK: editing helpers
 
     func edit(_ range: NSRange, _ new: String, select: NSRange? = nil) {
+        // Close any open typing step so this change undoes on its own and never mixes with typed text.
+        textView.breakUndoCoalescing()
         guard textView.shouldChangeText(in: range, replacementString: new) else { return }
         textView.textStorage?.replaceCharacters(in: range, with: new)
         textView.didChangeText()
+        textView.breakUndoCoalescing()
         if let s = select { textView.setSelectedRange(s) }
     }
 
@@ -116,12 +119,25 @@ extension EditorController {
         }
     }
 
-    @objc func fmtBold(_ s: Any?) { toggleInline("**") }
-    @objc func fmtItalic(_ s: Any?) { toggleInline("*") }
-    @objc func fmtStrike(_ s: Any?) { toggleInline("~~") }
-    @objc func fmtCode(_ s: Any?) { toggleInline("`") }
+    @objc func fmtBold(_ s: Any?) {
+        guard markdownReady(#selector(fmtBold(_:)), s) else { return }
+        toggleInline("**")
+    }
+    @objc func fmtItalic(_ s: Any?) {
+        guard markdownReady(#selector(fmtItalic(_:)), s) else { return }
+        toggleInline("*")
+    }
+    @objc func fmtStrike(_ s: Any?) {
+        guard markdownReady(#selector(fmtStrike(_:)), s) else { return }
+        toggleInline("~~")
+    }
+    @objc func fmtCode(_ s: Any?) {
+        guard markdownReady(#selector(fmtCode(_:)), s) else { return }
+        toggleInline("`")
+    }
 
     @objc func fmtLink(_ s: Any?) {
+        guard markdownReady(#selector(fmtLink(_:)), s) else { return }
         let sel = textView.selectedRange()
         if sel.length > 0 {
             let t = text.substring(with: sel)
@@ -134,6 +150,7 @@ extension EditorController {
     // MARK: block formats
 
     @objc func fmtHeading(_ s: Any?) {
+        guard markdownReady(#selector(fmtHeading(_:)), s) else { return }
         let level = (s as? NSPopUpButton)?.selectedItem?.tag ?? (s as? NSMenuItem)?.tag ?? 0
         mapLines { lines in
             lines.map { l in
@@ -164,12 +181,25 @@ extension EditorController {
         }
     }
 
-    @objc func fmtBullet(_ s: Any?) { toggleList(.bullet) }
-    @objc func fmtNumber(_ s: Any?) { toggleList(.number) }
-    @objc func fmtTask(_ s: Any?) { toggleList(.task) }
-    @objc func fmtQuote(_ s: Any?) { toggleList(.quote) }
+    @objc func fmtBullet(_ s: Any?) {
+        guard markdownReady(#selector(fmtBullet(_:)), s) else { return }
+        toggleList(.bullet)
+    }
+    @objc func fmtNumber(_ s: Any?) {
+        guard markdownReady(#selector(fmtNumber(_:)), s) else { return }
+        toggleList(.number)
+    }
+    @objc func fmtTask(_ s: Any?) {
+        guard markdownReady(#selector(fmtTask(_:)), s) else { return }
+        toggleList(.task)
+    }
+    @objc func fmtQuote(_ s: Any?) {
+        guard markdownReady(#selector(fmtQuote(_:)), s) else { return }
+        toggleList(.quote)
+    }
 
     @objc func fmtCodeBlock(_ s: Any?) {
+        guard markdownReady(#selector(fmtCodeBlock(_:)), s) else { return }
         let r = selectedLinesRange()
         var block = text.substring(with: r)
         if !block.hasSuffix("\n") { block += "\n" }
@@ -182,6 +212,7 @@ extension EditorController {
     }
 
     @objc func fmtRule(_ s: Any?) {
+        guard markdownReady(#selector(fmtRule(_:)), s) else { return }
         let sel = textView.selectedRange()
         let lr = text.lineRange(for: sel)
         var contentEnd = NSMaxRange(lr)
@@ -298,7 +329,8 @@ extension EditorController {
 
     func updateStyleUI() {
         guard let popup = stylePopup else { return }
-        popup.isEnabled = mdDocument?.isMarkdown ?? true
+        popup.isEnabled = true
+        popup.alphaValue = (mdDocument?.isMarkdown ?? true) ? 1 : 0.4
         let lr = text.lineRange(for: textView.selectedRange())
         let line = text.substring(with: lr).trimmingCharacters(in: .newlines)
         popup.selectItem(withTag: headingLevel(line))
@@ -311,11 +343,12 @@ extension EditorController: NSUserInterfaceValidations {
         let fmt: [Selector] = [#selector(fmtBold(_:)), #selector(fmtItalic(_:)), #selector(fmtStrike(_:)), #selector(fmtCode(_:)),
                                #selector(fmtLink(_:)), #selector(fmtHeading(_:)), #selector(fmtBullet(_:)), #selector(fmtNumber(_:)),
                                #selector(fmtTask(_:)), #selector(fmtQuote(_:)), #selector(fmtCodeBlock(_:)), #selector(fmtRule(_:))]
+        // In a plain text file these stay clickable and offer to save as Markdown first.
         if a == #selector(togglePreview(_:)) {
             (item as? NSMenuItem)?.state = previewing ? .on : .off
-            return mdDocument?.isMarkdown ?? true
+            return true
         }
-        if fmt.contains(a) || a == #selector(fmtTable(_:)) || a == #selector(fmtImage(_:)) { return !previewing && (mdDocument?.isMarkdown ?? true) }
+        if fmt.contains(a) || a == #selector(fmtTable(_:)) || a == #selector(fmtImage(_:)) { return !previewing }
         let ops: [Selector] = [#selector(tblRowAbove(_:)), #selector(tblRowBelow(_:)), #selector(tblDeleteRow(_:)), #selector(tblColLeft(_:)),
                                #selector(tblColRight(_:)), #selector(tblDeleteCol(_:)), #selector(tblAlignLeft(_:)), #selector(tblAlignCenter(_:)),
                                #selector(tblAlignRight(_:)), #selector(tblAlignNone(_:)), #selector(tblDelete(_:))]
@@ -327,12 +360,34 @@ extension EditorController: NSUserInterfaceValidations {
 extension EditorController: NSToolbarDelegate {
     private static let ids = ["style", "bold", "italic", "strike", "code", "link", "bullet", "number", "task", "quote", "codeblock", "rule"]
 
+    /// Markdown windows get the formatting toolbar. Plain text windows get an empty one of the same height,
+    /// so nothing shows that cannot be used.
     func makeToolbar() -> NSToolbar {
         let t = NSToolbar(identifier: "UphoraToolbar")
         t.delegate = self
         t.displayMode = .iconOnly
         return t
     }
+
+    /// Plain text files: the buttons are drawn gray but still answer a click, which offers to save as Markdown.
+    func updateToolbarKind() {
+        guard let items = window?.toolbar?.items, !items.isEmpty else { return }
+        let md = mdDocument?.isMarkdown ?? true
+        guard toolbarLook != md else { return }
+        toolbarLook = md
+        for item in items {
+            guard let symbol = EditorController.symbols[item.itemIdentifier.rawValue],
+                  let img = NSImage(systemSymbolName: symbol, accessibilityDescription: item.label) else { continue }
+            item.image = md ? img : img.withSymbolConfiguration(.init(hierarchicalColor: .tertiaryLabelColor))
+        }
+    }
+
+    static let symbols: [String: String] = [
+        "table": "tablecells", "image": "photo", "preview": "eye", "bold": "bold", "italic": "italic",
+        "strike": "strikethrough", "code": "chevron.left.forwardslash.chevron.right", "link": "link",
+        "bullet": "list.bullet", "number": "list.number", "task": "checklist", "quote": "text.quote",
+        "codeblock": "curlybraces", "rule": "minus", "tabletools": "ellipsis.circle",
+    ]
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let i = NSToolbarItem.Identifier.self

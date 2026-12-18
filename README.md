@@ -1,6 +1,8 @@
 # Uphora
 
-A small native Mac editor for Markdown and plain text files. Open source, no dependencies, Swift and AppKit only.
+A small, free Mac editor for Markdown and plain text files. It is made for notes, docs and READMEs, not for code. Open source, no dependencies, Swift and AppKit only.
+
+**[Download the latest version](https://github.com/wozlol/Uphora/releases/latest)** · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/wozlol/Uphora/issues) · [woz.lol](https://woz.lol)
 
 | Feature | How |
 |---|---|
@@ -15,23 +17,37 @@ A small native Mac editor for Markdown and plain text files. Open source, no dep
 | Your own themes | A theme is a plain CSS file. Put it in `~/Library/Application Support/Uphora/Themes` (View > GitHub View Theme > Open Themes Folder). It shows up in the theme menu and is added on top of the GitHub styling, so it only needs the rules you want to change. The page is a `.markdown-body` element |
 | Word wrap | View > Word Wrap, Opt-Cmd-W |
 | Text size | View > Bigger Text, Smaller Text, Actual Size (Cmd + - 0) |
-| Files | .md and .markdown get styling and the toolbar, .txt and everything else stay plain |
+| Files | .md and .markdown get styling and the toolbar. .txt and other text files stay plain and their formatting buttons look gray. Clicking one offers to save the text as a Markdown file next to it (notes.txt makes notes.md), opens that in the same tab and runs the button. The .txt file is saved where it was and closed. View > Markdown Styling in Text Files styles text files in place instead |
+| Tabs | New files and opened files join the front window as tabs. File > New Tab (Cmd-T) or the + in the tab bar. Ctrl-Tab and Ctrl-Shift-Tab switch tabs, Window > Move Tab to New Window and Merge All Windows work as in other Mac apps. The tab bar always shows, so you can drag another window onto it to make it a tab. Window > Open Files in Tabs turns this off so each file gets its own window |
+| Reopen | Quitting with two or more files open asks whether to reopen them next time, in the same windows and tabs. Window > Reopen Files sets Ask When Quitting, Always or Never. After a force quit, crash or restart they always come back |
+| Saving | The file changes only when you Save (Cmd-S). Save As (Shift-Cmd-S) and Duplicate (Opt-Shift-Cmd-S) make a copy and leave the original as it was on disk. Closing or quitting with unsaved changes asks first. Closing the last window quits Uphora (File > Quit When Last Window Closes turns this off). File > Autosave (off by default) saves a named file one second after you stop typing. When another app changes an open file, Uphora asks whether to reload it (File > Reload Changed Files: Ask, Always or Never) |
+| Undo | Every edit, format, list and table action is one Undo step. Undo and Redo restore the exact text |
 
 ## Install
 
-This build is not notarized by Apple, so macOS shows a warning the first time. The warning is about the missing Apple signature, not about a problem found in the app. The source is in this repo.
+1. Download `Uphora-<version>.dmg` from the [latest release](https://github.com/wozlol/Uphora/releases/latest) and double-click it.
+2. Drag Uphora onto the Applications folder in the window that opens.
+3. Open Uphora from your Applications folder.
 
-1. Download `Uphora-1.0.zip` and double-click it. Drag `Uphora.app` into Applications.
-2. Double-click Uphora. macOS says it cannot verify the app. Click Done (or OK).
-3. Open System Settings > Privacy & Security and scroll to the Security section. Click Open Anyway next to the Uphora message, then enter your password and click Open.
-4. After that it opens normally.
+If macOS says it cannot verify the app, that build was not notarized by Apple. Click Done, open System Settings > Privacy & Security, click Open Anyway next to the Uphora message, then enter your password and click Open. After that it opens normally.
 
-On macOS 14 and older you can instead right-click `Uphora.app`, choose Open, then choose Open again in the dialog.
+Needs an Apple silicon Mac (M1 or newer) and macOS 12 or newer.
 
-If the message says the app is damaged, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Uphora.app`, then open it again. This only removes the download flag from Uphora.
+## Privacy
 
-Needs an Apple silicon Mac (M1 or newer) and macOS 12 or newer. To build it yourself instead, run `./build.sh`.
+Uphora collects nothing and has no accounts, ads or tracking. It only goes online to show a picture from a web address written in your document, or when you click a link.
 
-Build: `./build.sh`, output is `build/Uphora.app`. Needs Xcode command line tools. Icon source is `icon/make_icon.swift`.
+## Feedback
+
+Bug reports and ideas are welcome in [Issues](https://github.com/wozlol/Uphora/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) to help with code.
+
+## Build
+
+| Task | Command |
+|---|---|
+| Build the app | `./build.sh`, output `build/Uphora.app`. Needs Xcode command line tools |
+| Build the installer | `./release.sh`, output `build/Uphora-<version>.dmg`. Signs and notarizes when a Developer ID Application certificate and the `uphora-notary` notarytool profile are present |
+| Version | `CFBundleShortVersionString` in `Info.plist` |
+| Icon | `icon/make_icon.swift` |
 
 Third-party files in `Resources`: marked 12.0.2 (MIT), highlight.js 11.9.0 (BSD-3-Clause) and its GitHub themes, github-markdown-css 5.5.1 (MIT).
