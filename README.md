@@ -1,10 +1,14 @@
 # Uphora
 
+![Uphora editing a table and code in GitHub View](screenshots/uphora-github-view.png)
+
 A small, free WYSIWYG Markdown editor for Mac. Headings, tables, checkboxes and links show styled as you type, the way GitHub shows them. It is made for notes, docs and READMEs, not for code. Open source, no dependencies, Swift and AppKit only.
 
 Uphora is in beta. Please [report bugs](https://github.com/wozlol/Uphora/issues) you find.
 
 **[Download the latest version](https://github.com/wozlol/Uphora/releases/latest)** · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/wozlol/Uphora/issues) · [Uphora on woz.lol](https://woz.lol/uphora/)
+
+<img src="screenshots/uphora-github-view-light.png" alt="A Markdown plan with a table in GitHub View, light" width="49%"> <img src="screenshots/uphora-tables-dark.png" alt="A Markdown guide with tables in the normal look, dark" width="49%">
 
 | Feature | How |
 |---|---|
