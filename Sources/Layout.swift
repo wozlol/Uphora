@@ -5,6 +5,8 @@ extension NSAttributedString.Key {
     static let uphoraImage = NSAttributedString.Key("uphoraImage")
     static let uphoraLink = NSAttributedString.Key("uphoraLink")
     static let uphoraTableBlock = NSAttributedString.Key("uphoraTableBlock")
+    static let uphoraCode = NSAttributedString.Key("uphoraCode")
+    static let uphoraHidden = NSAttributedString.Key("uphoraHidden")
 }
 
 extension Notification.Name {
@@ -149,6 +151,8 @@ final class ImageCache {
 /// Draws table grids and images behind the text.
 final class EditorLayoutManager: NSLayoutManager {
     private var gridColor: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.5) }
+    /// The cell being typed in. Its text box draws the text, so the table leaves that cell empty.
+    var editingCell: CellAddress?
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
@@ -163,7 +167,7 @@ final class EditorLayoutManager: NSLayoutManager {
         }
         storage.enumerateAttribute(.uphoraTableBlock, in: cr, options: []) { value, r, _ in
             guard let ref = value as? TableRef, let rect = tableRect(ref, range: r, origin: origin) else { return }
-            drawTableBlock(ref, in: rect)
+            drawTableBlock(ref, in: rect, at: r.location)
         }
         storage.enumerateAttribute(.uphoraImage, in: cr, options: []) { value, r, _ in
             guard let ref = value as? ImageRef, let img = ImageCache.shared.image(ref.url, base: ref.base) else { return }
@@ -183,7 +187,7 @@ final class EditorLayoutManager: NSLayoutManager {
         return NSRect(x: origin.x + used.minX, y: origin.y + used.maxY + 4, width: ref.layout.width, height: ref.layout.height)
     }
 
-    private func drawTableBlock(_ ref: TableRef, in rect: NSRect) {
+    private func drawTableBlock(_ ref: TableRef, in rect: NSRect, at loc: Int) {
         let L = ref.layout
         let line = NSColor.secondaryLabelColor.withAlphaComponent(0.45)
         var y = rect.minY
@@ -198,7 +202,9 @@ final class EditorLayoutManager: NSLayoutManager {
                 let cw = L.colWidths[c]
                 // Text drawing skips a last line that does not fit the box exactly, so the box is given spare height. The row height already holds every line.
                 let box = NSRect(x: x + TableLayout.hPad, y: y + TableLayout.vPad, width: cw - 2 * TableLayout.hPad, height: h)
-                cell.draw(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading])
+                if editingCell != CellAddress(table: loc, row: r, col: c) {
+                    cell.draw(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading])
+                }
                 x += cw
             }
             line.setFill()
@@ -251,7 +257,23 @@ final class EditorLayoutManager: NSLayoutManager {
 
 final class EditorTextView: NSTextView {
     var markdownMode = true
+    /// Clicking a drawn table cell opens its text box. The point is inside the cell's text area.
+    var openCell: ((CellAddress, NSPoint) -> Void)?
     var openLink: ((String) -> Void)?
+
+    // Edit > Spelling and Grammar switches are remembered and apply to every window.
+    override func toggleContinuousSpellChecking(_ sender: Any?) {
+        super.toggleContinuousSpellChecking(sender)
+        Prefs.spellWhileTyping = isContinuousSpellCheckingEnabled
+    }
+    override func toggleGrammarChecking(_ sender: Any?) {
+        super.toggleGrammarChecking(sender)
+        Prefs.grammar = isGrammarCheckingEnabled
+    }
+    override func toggleAutomaticSpellingCorrection(_ sender: Any?) {
+        super.toggleAutomaticSpellingCorrection(sender)
+        Prefs.autocorrect = isAutomaticSpellingCorrectionEnabled
+    }
 
     /// Links show a pointing hand when a click would open them.
     override func resetCursorRects() {
@@ -320,6 +342,13 @@ final class EditorTextView: NSTextView {
                     return true
                 }
             }
+        }
+        if let open = openCell {
+            let colX = rect.minX + L.colWidths.prefix(col).reduce(0, +)
+            let rowY = rect.minY + L.rowHeights.prefix(row).reduce(0, +)
+            let local = NSPoint(x: pt.x - colX - TableLayout.hPad, y: pt.y - rowY - TableLayout.vPad)
+            open(CellAddress(table: r.location, row: row, col: col), local)
+            return true
         }
         let text = string as NSString
         guard let block = Table.find(in: text).first(where: { $0.lines[0].location == r.location }) else { return false }

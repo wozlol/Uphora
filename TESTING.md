@@ -25,4 +25,8 @@ Run on the installed app from the disk image, not the build folder. Mark each li
 | Print | Cmd-P shows the document in the print preview |
 | Markdown | Lists, tables, images, checkboxes, links, GitHub View and themes behave as the README says |
 | Text files | A .txt opens plain with no Markdown styling |
+| Table Typing | Click a drawn cell and type a long line: the table stays drawn, text wraps in the cell, the row grows. Tab, Shift-Tab, Enter, arrows and Esc move as the README says. Cmd-Z undoes one run of typing in one step. Arrow down from the line above enters the table. Table Tools and Bold act on the cell being typed in |
+| Show Markdown | Shift-Cmd-M and the # button: all marks show, tables show as text. Off again: tables drawn. The toolbar button and menu check match |
+| Spelling | Misspelled words in a newly opened file show the standard red dotted underline. Right-click one: suggestions, Ignore Spelling and Learn Spelling work. Code, inline code and drawn tables show no marks. Edit > Spelling and Grammar switches work and stay after quitting |
+| Tab menu | Right-click a tab that is not selected: Rename renames that file, Save saves it, Duplicate copies it. On an untitled tab, Rename and Save ask for a name and place |
 | Light and dark | Switch macOS appearance with a window open |

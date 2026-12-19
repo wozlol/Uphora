@@ -15,6 +15,13 @@ struct TableModel {
     var cols: Int { aligns.count }
 }
 
+/// A cell of a table: the table's first character, the row (0 is the header) and the column.
+struct CellAddress: Equatable {
+    var table: Int
+    var row: Int
+    var col: Int
+}
+
 struct CaretCell {
     var row: Int
     var col: Int
@@ -24,6 +31,17 @@ struct CaretCell {
 
 enum Table {
     private static func isSpace(_ c: unichar) -> Bool { c == 32 || c == 9 }
+
+    /// A cell's Markdown as typed in the cell: line breaks written as <br> become new lines.
+    static func cellText(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// Text typed in a cell, written back as Markdown: new lines become <br> and a bare | becomes \| so it stays in the cell.
+    static func cellMarkdown(_ typed: String) -> String {
+        typed.replacingOccurrences(of: "\r\n", with: "<br>").replacingOccurrences(of: "\n", with: "<br>")
+            .replacingOccurrences(of: "(?<!\\\\)\\|", with: "\\\\|", options: .regularExpression)
+    }
 
     /// Cell ranges of one line, relative to the line start. Pipes at the very start and end are optional.
     static func splitCells(_ s: NSString) -> [NSRange] {

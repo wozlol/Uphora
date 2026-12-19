@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4
+
+- New app icon: faint lines of text on the white beam.
+- Tables stay drawn while you type in them. Click a cell and type: long text wraps inside the cell and the row grows. Tab, Shift-Tab, Enter and the arrow keys move between cells and out of the table. Option-Return starts a new line in a cell. Esc leaves the table.
+- View > Show Markdown (Shift-Cmd-M), also a toolbar button: shows every Markdown mark and shows tables as text. The choice is remembered.
+- Spell check while typing, with the standard macOS underline. Right-click a word for suggestions, Ignore Spelling and Learn Spelling. Code and inline code are skipped.
+- Edit > Spelling and Grammar: Show Spelling and Grammar, Check Document Now, Check Spelling While Typing, Check Grammar With Spelling and Correct Spelling Automatically. The switches are remembered.
+- Right-click a tab for Rename, Save and Duplicate, for the file in that tab, also when the window has only one tab.
+
 ## 1.2
 
 - Right-click a tab for Copy Path and Open Containing Folder, for the file in that tab.

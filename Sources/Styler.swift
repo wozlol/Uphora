@@ -11,11 +11,15 @@ final class MarkdownStyler {
     let maxImageWidth: CGFloat
     let maxTableChars: Int
     let inlineOnly: Bool
+    /// View > Show Markdown: every line shows its Markdown and tables show as text.
+    let showMarkdown: Bool
+    /// The table cell being typed in: its table's first character, row and column. That cell shows its Markdown.
+    let editingCell: CellAddress?
     var codeRanges: [NSRange] = []
     var protectedRanges: [NSRange] = []
 
     init(storage: NSTextStorage, size: CGFloat, selection: NSRange, baseURL: URL? = nil, maxImageWidth: CGFloat = 600,
-         maxTableChars: Int = Int.max, inlineOnly: Bool = false) {
+         maxTableChars: Int = Int.max, inlineOnly: Bool = false, showMarkdown: Bool = false, editingCell: CellAddress? = nil) {
         self.storage = storage
         self.text = storage.string as NSString
         self.size = size
@@ -24,6 +28,8 @@ final class MarkdownStyler {
         self.maxImageWidth = maxImageWidth
         self.maxTableChars = maxTableChars
         self.inlineOnly = inlineOnly
+        self.showMarkdown = showMarkdown
+        self.editingCell = editingCell
     }
 
     static func paragraph(size: CGFloat) -> NSMutableParagraphStyle {
@@ -90,18 +96,17 @@ final class MarkdownStyler {
                 l = NSMaxRange(lr)
                 var len = lr.length
                 while len > 0, [10, 13].contains(text.character(at: lr.location + len - 1)) { len -= 1 }
-                inlineStyle(line: NSRange(location: lr.location, length: len), active: false)
+                let line = NSRange(location: lr.location, length: len)
+                inlineStyle(line: line, active: selection.location <= NSMaxRange(line) && NSMaxRange(selection) >= line.location)
             }
             storage.endEditing()
             return
         }
 
-        // mode 0: drawn as a table, 1: aligned grid while editing, 2: plain source while editing (too wide for a grid)
+        // mode 0: drawn as a table, 1: aligned grid (Show Markdown), 2: plain source (Show Markdown, too wide for a grid)
         var tableLine: [Int: (mode: Int, role: Int, ref: TableRef?)] = [:]
         for b in Table.find(in: text) {
-            let r = b.range
-            let active = selection.location <= NSMaxRange(r) && NSMaxRange(selection) >= r.location
-            if !active {
+            if !showMarkdown {
                 let ref = makeTableRef(b)
                 for (i, lr) in b.lines.enumerated() { tableLine[lr.location] = (0, i, i == 0 ? ref : nil) }
             } else {
@@ -118,12 +123,12 @@ final class MarkdownStyler {
             var len = lineRange.length
             while len > 0, [10, 13].contains(text.character(at: lineRange.location + len - 1)) { len -= 1 }
             let line = NSRange(location: lineRange.location, length: len)
-            let active = selection.location <= NSMaxRange(line) && NSMaxRange(selection) >= line.location
+            let active = showMarkdown || (selection.location <= NSMaxRange(line) && NSMaxRange(selection) >= line.location)
 
             let lineText = text.substring(with: line)
             if lineText.hasPrefix("```") || lineText.hasPrefix("~~~") {
                 inFence.toggle()
-                storage.addAttributes([.font: mono, .backgroundColor: codeBackground], range: line)
+                storage.addAttributes([.font: mono, .backgroundColor: codeBackground, .uphoraCode: true], range: line)
                 let ticks = lineText.prefix { $0 == "`" || $0 == "~" }.count
                 marker(NSRange(location: line.location, length: ticks), active: active)
                 if line.length > ticks {
@@ -133,7 +138,7 @@ final class MarkdownStyler {
                 continue
             }
             if inFence {
-                storage.addAttributes([.font: mono, .backgroundColor: codeBackground], range: line)
+                storage.addAttributes([.font: mono, .backgroundColor: codeBackground, .uphoraCode: true], range: line)
                 continue
             }
             if line.length == 0 { continue }
@@ -155,15 +160,23 @@ final class MarkdownStyler {
     private func makeTableRef(_ b: TableBlock) -> TableRef {
         let model = Table.parse(b, text: text)
         let cells = model.rows.enumerated().map { ri, row in
-            row.enumerated().map { ci, t in cellString(t, header: ri == 0, align: model.aligns[ci]) }
+            row.enumerated().map { ci, t in
+                cellString(t, header: ri == 0, align: model.aligns[ci],
+                           active: editingCell.map { $0.table == b.lines[0].location && $0.row == ri && $0.col == ci } ?? false)
+            }
         }
         return TableRef(cells: cells, aligns: model.aligns, available: maxImageWidth)
     }
 
-    private func cellString(_ raw: String, header: Bool, align: Align) -> NSAttributedString {
-        let t = raw.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
+    private func cellString(_ raw: String, header: Bool, align: Align, active: Bool) -> NSAttributedString {
+        MarkdownStyler.cell(Table.cellText(raw), size: size, header: header, align: align, active: active)
+    }
+
+    /// One table cell, styled the way the drawn table shows it. Active shows the Markdown marks, for the cell being typed in.
+    static func cell(_ t: String, size: CGFloat, header: Bool, align: Align, active: Bool) -> NSAttributedString {
         let st = NSTextStorage(string: t)
-        let sty = MarkdownStyler(storage: st, size: size, selection: NSRange(location: Int.max / 2, length: 0), inlineOnly: true)
+        let sel = active ? NSRange(location: 0, length: st.length) : NSRange(location: Int.max / 2, length: 0)
+        let sty = MarkdownStyler(storage: st, size: size, selection: sel, inlineOnly: true)
         sty.run()
         let full = NSRange(location: 0, length: st.length)
         if header { sty.addTrait(.boldFontMask, full) }
@@ -186,7 +199,7 @@ final class MarkdownStyler {
         p.paragraphSpacing = ref.map { $0.layout.height + 10 } ?? 0
         p.minimumLineHeight = 1
         p.maximumLineHeight = 1
-        storage.addAttributes([.font: NSFont.systemFont(ofSize: 1), .foregroundColor: NSColor.clear, .paragraphStyle: p], range: line)
+        storage.addAttributes([.font: NSFont.systemFont(ofSize: 1), .foregroundColor: NSColor.clear, .paragraphStyle: p, .uphoraHidden: true], range: line)
         if let ref = ref { storage.addAttribute(.uphoraTableBlock, value: ref, range: line) }
     }
 
@@ -310,7 +323,7 @@ final class MarkdownStyler {
 
         for m in reCode.matches(in: s, range: line) {
             codeRanges.append(m.range)
-            storage.addAttributes([.font: mono, .backgroundColor: codeBackground], range: m.range)
+            storage.addAttributes([.font: mono, .backgroundColor: codeBackground, .uphoraCode: true], range: m.range)
             marker(NSRange(location: m.range.location, length: 1), active: active)
             marker(NSRange(location: NSMaxRange(m.range) - 1, length: 1), active: active)
         }

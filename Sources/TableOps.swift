@@ -51,7 +51,8 @@ extension EditorController {
 
     /// Keeps the table aligned while typing in it.
     func realignTable() {
-        guard !formatting, !textView.hasMarkedText(), let t = tableContext(), t.lineIdx != 1, let cc = t.cell else { return }
+        // With the cell text box open the format buttons keep their own selection. Typing in the cell tidies the table.
+        guard !formatting, editingCell == nil, !textView.hasMarkedText(), let t = tableContext(), t.lineIdx != 1, let cc = t.cell else { return }
         let m = Table.parse(t.block, text: text, caret: cc)
         let (str, cells) = Table.render(m, maxChars: tableMaxChars)
         if str == text.substring(with: t.block.range) { return }

@@ -3,11 +3,21 @@ import UniformTypeIdentifiers
 
 extension Notification.Name {
     static let prefsChanged = Notification.Name("UphoraPrefsChanged")
+    static let spellingChanged = Notification.Name("UphoraSpellingChanged")
     static let themeChanged = Notification.Name("UphoraThemeChanged")
     static let autosaveChanged = Notification.Name("UphoraAutosaveChanged")
 }
 
 enum Prefs {
+    /// View > Show Markdown: every line shows its Markdown and tables show as text. Off: tables stay drawn while typing in them.
+    static var showMarkdown: Bool {
+        get { UserDefaults.standard.bool(forKey: "showMarkdown") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "showMarkdown")
+            NotificationCenter.default.post(name: .prefsChanged, object: nil)
+        }
+    }
+
     static var wrap: Bool {
         get { UserDefaults.standard.object(forKey: "wrap") as? Bool ?? true }
         set {
@@ -24,6 +34,20 @@ enum Prefs {
     }
     // Window > Open Files in Tabs. On: every new or opened file joins the front window as a tab.
     // Off: separate windows, following the macOS setting for tabs.
+    // Edit > Spelling and Grammar. Check Spelling While Typing starts on. Correct Spelling Automatically follows
+    // the macOS keyboard setting until it is changed here.
+    static var spellWhileTyping: Bool {
+        get { UserDefaults.standard.object(forKey: "spellWhileTyping") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "spellWhileTyping"); NotificationCenter.default.post(name: .spellingChanged, object: nil) }
+    }
+    static var grammar: Bool {
+        get { UserDefaults.standard.bool(forKey: "grammar") }
+        set { UserDefaults.standard.set(newValue, forKey: "grammar"); NotificationCenter.default.post(name: .spellingChanged, object: nil) }
+    }
+    static var autocorrect: Bool {
+        get { UserDefaults.standard.object(forKey: "autocorrect") as? Bool ?? NSSpellChecker.isAutomaticSpellingCorrectionEnabled }
+        set { UserDefaults.standard.set(newValue, forKey: "autocorrect"); NotificationCenter.default.post(name: .spellingChanged, object: nil) }
+    }
     static var tabs: Bool {
         get { UserDefaults.standard.object(forKey: "tabs") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "tabs") }
@@ -94,6 +118,7 @@ final class MDDocument: NSDocument {
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         controller?.textView.breakUndoCoalescing()
+        controller?.endCellRun()
         super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
     }
 
@@ -209,6 +234,13 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     var formatting = false
     var previewing = false
     let preview: PreviewView
+    /// The text box over a table cell while typing in it, and which cell.
+    var cellEditor: CellTextView?
+    var editingCell: CellAddress?
+    /// Set while Uphora itself moves the caret or writes a cell, so those changes do not move the text box.
+    var cellSyncing = false
+    /// The table's text before the current run of typing in a cell, for one Undo step per run.
+    var cellRunStart: String?
 
     var mdDocument: MDDocument? { document as? MDDocument }
 
@@ -229,9 +261,9 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
-        tv.isAutomaticSpellingCorrectionEnabled = false
-        tv.isContinuousSpellCheckingEnabled = true
-        tv.isGrammarCheckingEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = Prefs.autocorrect
+        tv.isContinuousSpellCheckingEnabled = Prefs.spellWhileTyping
+        tv.isGrammarCheckingEnabled = Prefs.grammar
         tv.isAutomaticLinkDetectionEnabled = false
         tv.isVerticallyResizable = true
         tv.minSize = NSSize(width: 0, height: 0)
@@ -275,6 +307,7 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
         w.delegate = self
         w.registerForDraggedTypes([.fileURL])
         tv.openLink = { [weak self] in self?.openLink($0) }
+        tv.openCell = { [weak self] cell, pt in self?.openCell(cell, at: pt) }
 
         sv.contentView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
@@ -283,6 +316,8 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
                                                name: .prefsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(restyleNow),
                                                name: .imageLoaded, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applySpelling),
+                                               name: .spellingChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(themeChanged),
                                                name: .themeChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(showTabBar),
@@ -394,9 +429,15 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     }
 
     func load(_ s: String) {
+        closeCell()
         textView.string = (mdDocument?.isMarkdownFile ?? true) ? Table.tidy(s, maxChars: tableMaxChars) : s
         textView.undoManager?.removeAllActions()
         refresh()
+        // Text set in code is not spell checked by itself. Switching the checker off and on checks what is on screen.
+        if Prefs.spellWhileTyping {
+            textView.isContinuousSpellCheckingEnabled = false
+            textView.isContinuousSpellCheckingEnabled = true
+        }
     }
 
     @objc func restyleNow() { restyle() }
@@ -419,6 +460,8 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     @objc func refresh() {
         layoutText()
         restyle()
+        if editingCell == nil { followCaretIntoTable() }
+        updateMarkdownButton()
     }
 
     private func layoutText() {
@@ -452,7 +495,7 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
             let maxW = cw > 5000 ? 600 : cw
             MarkdownStyler(storage: storage, size: size, selection: sel,
                            baseURL: mdDocument?.fileURL?.deletingLastPathComponent(), maxImageWidth: maxW,
-                           maxTableChars: tableMaxChars).run()
+                           maxTableChars: tableMaxChars, showMarkdown: Prefs.showMarkdown, editingCell: editingCell).run()
         } else {
             storage.setAttributes([
                 .font: NSFont.systemFont(ofSize: size),
@@ -466,13 +509,26 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
             .paragraphStyle: MarkdownStyler.paragraph(size: size),
         ]
         lastActive = (storage.string as NSString).lineRange(for: sel)
+        // A table drawn as a grid hides its Markdown, so spelling marks on that text would show as stray dots.
+        if let lm = textView.layoutManager {
+            storage.enumerateAttribute(.uphoraHidden, in: NSRange(location: 0, length: storage.length), options: []) { v, r, _ in
+                if v != nil { lm.removeTemporaryAttribute(.spellingState, forCharacterRange: r) }
+            }
+        }
         (textView as? EditorTextView)?.markdownMode = mdDocument?.isMarkdown ?? true
+        (textView.layoutManager as? EditorLayoutManager)?.editingCell = editingCell
+        positionCellEditor()
         updateToolbarKind()
         window?.invalidateCursorRects(for: textView)
         updateStyleUI()
     }
 
     func textDidChange(_ notification: Notification) {
+        if notification.object as AnyObject? === cellEditor {
+            cellTextChanged()
+            return
+        }
+        if !cellSyncing { endCellRun() }
         // Undo and Redo put back exact text. Auto-formatting must not edit on top of them.
         let um = textView.undoManager
         if !(um?.isUndoing ?? false), !(um?.isRedoing ?? false) { realignTable() }
@@ -481,13 +537,39 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        if notification.object as AnyObject? === cellEditor {
+            syncCaretToCell()
+            return
+        }
         guard mdDocument?.isMarkdown ?? true else { return }
         let sel = textView.selectedRange()
         let active = (textView.string as NSString).lineRange(for: sel)
         if active != lastActive { restyle() }
+        followCaretIntoTable()
     }
 
     func undoManager(for view: NSTextView) -> UndoManager? { document?.undoManager }
+
+    @objc func applySpelling() {
+        for tv in [textView, cellEditor].compactMap({ $0 }) {
+            tv.isContinuousSpellCheckingEnabled = Prefs.spellWhileTyping
+            tv.isGrammarCheckingEnabled = Prefs.grammar
+            tv.isAutomaticSpellingCorrectionEnabled = Prefs.autocorrect
+        }
+    }
+
+    // Code blocks, inline code and tables drawn as a grid are not spell checked.
+    func textView(_ view: NSTextView, shouldSetSpellingState value: Int, range: NSRange) -> Int {
+        guard value != 0, let s = view.textStorage else { return value }
+        let r = NSIntersectionRange(range, NSRange(location: 0, length: s.length))
+        var code = false
+        for key in [NSAttributedString.Key.uphoraCode, .uphoraHidden] {
+            s.enumerateAttribute(key, in: r, options: []) { v, _, stop in
+                if v != nil { code = true; stop.pointee = true }
+            }
+        }
+        return code ? 0 : value
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
@@ -506,13 +588,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         menu.addItem(open)
     }
 
-    /// Right-click on a tab: adds Copy Path and Open Containing Folder under the macOS tab items, for the file in the clicked tab.
+    /// Right-click on a tab: adds Rename, Save, Duplicate, Copy Path and Open Containing Folder under the macOS tab items, for the clicked tab.
     private func addTabMenuItems(_ menu: NSMenu?) {
         guard let menu = menu,
               let tabItem = menu.items.first(where: { $0.action == #selector(NSWindow.moveTabToNewWindow(_:)) }),
               let w = tabItem.target as? NSWindow,
               !menu.items.contains(where: { $0.action == #selector(copyTabPath(_:)) }) else { return }
+        menu.addItem(.separator())
+        addTabFileItems(to: menu, window: w)
+    }
+
+    private func addTabFileItems(to menu: NSMenu, window w: NSWindow) {
         let url = (w.windowController?.document as? NSDocument)?.fileURL
+        for (title, action) in [("Rename…", #selector(renameTab(_:))), ("Save", #selector(saveTab(_:))), ("Duplicate", #selector(duplicateTab(_:)))] {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self
+            i.representedObject = w
+            menu.addItem(i)
+        }
         menu.addItem(.separator())
         for (title, action) in [("Copy Path", #selector(copyTabPath(_:))), ("Open Containing Folder", #selector(openTabFolder(_:)))] {
             let i = NSMenuItem(title: title, action: url == nil ? nil : action, keyEquivalent: "")
@@ -521,6 +614,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             menu.addItem(i)
         }
     }
+
+    /// With a single tab macOS shows no menu on the tab bar, so Uphora shows the same file items itself.
+    private func singleTabMenu(_ event: NSEvent) -> NSEvent? {
+        guard let w = event.window, w.windowController is EditorController, (w.tabbedWindows?.count ?? 1) <= 1,
+              let frame = w.contentView?.superview else { return event }
+        var v = frame.hitTest(frame.convert(event.locationInWindow, from: nil))
+        while let view = v, !NSStringFromClass(type(of: view)).contains("TabBar") { v = view.superview }
+        guard let bar = v else { return event }
+        let menu = NSMenu()
+        addTabFileItems(to: menu, window: w)
+        NSMenu.popUpContextMenu(menu, with: event, for: bar)
+        return nil
+    }
+
+    /// Tab menu file actions bring the clicked tab to the front first, so the name box or sheet opens on it.
+    private func frontDocument(_ sender: NSMenuItem) -> NSDocument? {
+        guard let w = sender.representedObject as? NSWindow else { return nil }
+        w.makeKeyAndOrderFront(nil)
+        return w.windowController?.document as? NSDocument
+    }
+    @objc func renameTab(_ sender: NSMenuItem) { frontDocument(sender)?.rename(sender) }
+    @objc func saveTab(_ sender: NSMenuItem) { frontDocument(sender)?.save(sender) }
+    @objc func duplicateTab(_ sender: NSMenuItem) { frontDocument(sender)?.duplicate(sender) }
 
     @objc func copyTabPath(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
@@ -550,6 +666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] n in
             self?.addTabMenuItems(n.object as? NSMenu)
         }
+        NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] e in self?.singleTabMenu(e) ?? e }
         restored = Session.start()
     }
 
@@ -690,11 +807,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(edit, "Find and Replace…", find, "f", [.command, .option], tag: 12)
         add(edit, "Find Next", find, "g", tag: 2)
         add(edit, "Find Previous", find, "G", [.command, .shift], tag: 3)
+        edit.addItem(.separator())
+        let spell = submenu(edit, "Spelling and Grammar")
+        add(spell, "Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), ":")
+        add(spell, "Check Document Now", #selector(NSText.checkSpelling(_:)), ";")
+        spell.addItem(.separator())
+        add(spell, "Check Spelling While Typing", #selector(NSTextView.toggleContinuousSpellChecking(_:)))
+        add(spell, "Check Grammar With Spelling", #selector(NSTextView.toggleGrammarChecking(_:)))
+        add(spell, "Correct Spelling Automatically", #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)))
 
         let view = submenu(main, "View")
         add(view, "Show Tab Bar", #selector(NSWindow.toggleTabBar(_:)))
         add(view, "Show All Tabs", #selector(NSWindow.toggleTabOverview(_:)), "\\", [.command, .shift])
         view.addItem(.separator())
+        add(view, "Show Markdown", #selector(EditorController.toggleShowMarkdown(_:)), "M", [.command, .shift])
         add(view, "Word Wrap", #selector(toggleWrap(_:)), "w", [.command, .option], target: self)
         add(view, "Markdown Styling in Text Files", #selector(toggleMarkdownInText(_:)), "", target: self)
         add(view, "Click Opens Links", #selector(toggleClickLinks(_:)), "", target: self)

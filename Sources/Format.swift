@@ -53,6 +53,7 @@ extension EditorController {
     func edit(_ range: NSRange, _ new: String, select: NSRange? = nil) {
         // Close any open typing step so this change undoes on its own and never mixes with typed text.
         textView.breakUndoCoalescing()
+        endCellRun()
         guard textView.shouldChangeText(in: range, replacementString: new) else { return }
         textView.textStorage?.replaceCharacters(in: range, with: new)
         textView.didChangeText()
@@ -317,6 +318,7 @@ extension EditorController {
     }
 
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if tv === cellEditor { return cellCommand(sel) }
         guard mdDocument?.isMarkdown ?? true else { return false }
         switch sel {
         case #selector(NSResponder.insertNewline(_:)): return tableEnter() || handleEnter()
@@ -337,6 +339,19 @@ extension EditorController {
     }
 }
 
+extension EditorController {
+    @objc func toggleShowMarkdown(_ sender: Any?) {
+        // The cell text box closes first, so the caret is left in that cell's Markdown.
+        if Prefs.showMarkdown == false { closeCell() }
+        Prefs.showMarkdown.toggle()
+    }
+
+    func updateMarkdownButton() {
+        let b = window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "markdown" }?.view as? NSButton
+        b?.state = Prefs.showMarkdown ? .on : .off
+    }
+}
+
 extension EditorController: NSUserInterfaceValidations {
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         guard let a = item.action else { return true }
@@ -344,6 +359,10 @@ extension EditorController: NSUserInterfaceValidations {
                                #selector(fmtLink(_:)), #selector(fmtHeading(_:)), #selector(fmtBullet(_:)), #selector(fmtNumber(_:)),
                                #selector(fmtTask(_:)), #selector(fmtQuote(_:)), #selector(fmtCodeBlock(_:)), #selector(fmtRule(_:))]
         // In a plain text file these stay clickable and offer to save as Markdown first.
+        if a == #selector(toggleShowMarkdown(_:)) {
+            (item as? NSMenuItem)?.state = Prefs.showMarkdown ? .on : .off
+            return !previewing
+        }
         if a == #selector(togglePreview(_:)) {
             (item as? NSMenuItem)?.state = previewing ? .on : .off
             return true
@@ -393,7 +412,7 @@ extension EditorController: NSToolbarDelegate {
         let i = NSToolbarItem.Identifier.self
         return [i.init("style"), .space, i.init("bold"), i.init("italic"), i.init("strike"), i.init("code"), i.init("link"), .space,
                 i.init("bullet"), i.init("number"), i.init("task"), i.init("quote"), .space, i.init("codeblock"), i.init("rule"), .space,
-                i.init("table"), i.init("tabletools"), i.init("image"), .space, i.init("preview")]
+                i.init("table"), i.init("tabletools"), i.init("image"), .space, i.init("markdown"), i.init("preview")]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -416,6 +435,17 @@ extension EditorController: NSToolbarDelegate {
             item.view = p
             item.label = "Style"
             item.toolTip = "Paragraph style"
+            return item
+        }
+        if id.rawValue == "markdown" {
+            let b = NSButton(image: NSImage(systemSymbolName: "number", accessibilityDescription: "Show Markdown")!,
+                             target: self, action: #selector(toggleShowMarkdown(_:)))
+            b.setButtonType(.pushOnPushOff)
+            b.bezelStyle = .texturedRounded
+            b.state = Prefs.showMarkdown ? .on : .off
+            item.view = b
+            item.label = "Show Markdown"
+            item.toolTip = "Show Markdown: show every Markdown mark and tables as text"
             return item
         }
         if id.rawValue == "tabletools" {
