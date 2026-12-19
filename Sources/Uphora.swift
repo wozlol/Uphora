@@ -773,6 +773,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         menu.addItem(i)
     }
 
+    private var ownRecent: NSMenuItem?
+
+    private func dropOwnRecent(_ file: NSMenu) {
+        guard let own = ownRecent, file.items.contains(where: { $0 !== own && $0.title == own.title }) else { return }
+        ownRecent = nil
+        file.removeItem(own)
+    }
+
     private func submenu(_ main: NSMenu, _ title: String) -> NSMenu {
         let m = NSMenu(title: title)
         let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -799,6 +807,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(file, "Open…", #selector(NSDocumentController.openDocument(_:)), "o")
         let recent = submenu(file, "Open Recent")
         add(recent, "Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)))
+        ownRecent = file.items.last
+        // Newer macOS adds its own Open Recent, with an icon. Then ours goes, so the menu shows one.
+        NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: file, queue: .main) { [weak self] _ in
+            self?.dropOwnRecent(file)
+        }
+        DispatchQueue.main.async { [weak self] in self?.dropOwnRecent(file) }
         file.addItem(.separator())
         add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
         add(file, "Save", #selector(NSDocument.save(_:)), "s")

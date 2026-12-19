@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5
+
+- Code blocks show as one rounded box in the normal look too, like in GitHub View.
+- The File menu shows one Open Recent, the macOS one.
+
 ## 1.4
 
 - GitHub View is now the editor itself with GitHub's look, so you keep typing in it. View > GitHub View Appearance: Auto, Light or Dark. Text size, link underlines and colors match github.com. The read-only page and custom CSS themes are gone.

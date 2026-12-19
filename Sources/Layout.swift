@@ -199,7 +199,7 @@ final class EditorLayoutManager: NSLayoutManager {
             guard let ref = value as? TableRef, let rect = tableRect(ref, range: r, origin: origin) else { return }
             drawTableBlock(ref, in: rect, at: r.location)
         }
-        // GitHub View: one rounded box behind each whole code block.
+        // One rounded box behind each whole code block, in both looks.
         var boxes: Set<Int> = []
         storage.enumerateAttribute(.uphoraCodeBlock, in: cr, options: []) { value, r, _ in
             guard value != nil else { return }
@@ -211,7 +211,7 @@ final class EditorLayoutManager: NSLayoutManager {
             let top = lineFragmentRect(forGlyphAt: gr.location, effectiveRange: nil)
             let bottom = lineFragmentRect(forGlyphAt: NSMaxRange(gr) - 1, effectiveRange: nil)
             let box = NSRect(x: origin.x, y: origin.y + top.minY, width: min(tc.size.width, 4000), height: bottom.maxY - top.minY)
-            GitHubLook.codeBlock.setFill()
+            (github ? GitHubLook.codeBlock : NSColor.secondaryLabelColor.withAlphaComponent(0.1)).setFill()
             NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
         }
         // GitHub View: a line under H1 and H2, and a bar beside quotes.

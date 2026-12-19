@@ -64,9 +64,8 @@ final class MarkdownStyler {
     private var mono: NSFont { NSFont.monospacedSystemFont(ofSize: size * (github ? 0.85 : 0.9), weight: .regular) }
     private var codeBackground: NSColor { github ? GitHubLook.codeBlock : NSColor.secondaryLabelColor.withAlphaComponent(0.14) }
     private var inlineCodeBackground: NSColor { github ? GitHubLook.inlineCode : codeBackground }
-    /// A line of a code block. GitHub View draws one rounded box behind the whole block, with padding.
+    /// A line of a code block. Both looks draw one rounded box behind the whole block, with padding.
     private var codeLine: [NSAttributedString.Key: Any] {
-        guard github else { return [.font: mono, .backgroundColor: codeBackground, .uphoraCode: true] }
         let p = MarkdownStyler.paragraph(size: size)
         p.lineSpacing = size * 0.25
         p.paragraphSpacing = 0
@@ -174,7 +173,7 @@ final class MarkdownStyler {
                 } else if Prefs.codeColors, line.location > fenceStart {
                     colorCode(NSRange(location: fenceStart, length: line.location - fenceStart), language: fenceLang)
                 }
-                storage.addAttributes(codeLine, range: github ? lineRange : line)
+                storage.addAttributes(codeLine, range: lineRange)
                 let ticks = lineText.prefix { $0 == "`" || $0 == "~" }.count
                 marker(NSRange(location: line.location, length: ticks), active: active, collapse: false)
                 if line.length > ticks {
@@ -187,7 +186,7 @@ final class MarkdownStyler {
                 continue
             }
             if fences.inside {
-                storage.addAttributes(codeLine, range: github ? lineRange : line)
+                storage.addAttributes(codeLine, range: lineRange)
                 if github { storage.addAttribute(.foregroundColor, value: CodeColors.base, range: line) }
                 continue
             }
