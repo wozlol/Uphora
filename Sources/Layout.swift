@@ -7,6 +7,11 @@ extension NSAttributedString.Key {
     static let uphoraTableBlock = NSAttributedString.Key("uphoraTableBlock")
     static let uphoraCode = NSAttributedString.Key("uphoraCode")
     static let uphoraHidden = NSAttributedString.Key("uphoraHidden")
+    static let uphoraRuleBelow = NSAttributedString.Key("uphoraRuleBelow")
+    static let uphoraQuote = NSAttributedString.Key("uphoraQuote")
+    static let uphoraCodeBlock = NSAttributedString.Key("uphoraCodeBlock")
+    /// A hidden Markdown mark that takes no width at all, so no gap is left where it sits.
+    static let uphoraCollapse = NSAttributedString.Key("uphoraCollapse")
 }
 
 extension Notification.Name {
@@ -149,10 +154,35 @@ final class ImageCache {
 }
 
 /// Draws table grids and images behind the text.
+/// Gives hidden marks zero width: their glyphs become null glyphs, which take no space.
+final class CollapseHidden: NSObject, NSLayoutManagerDelegate {
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+                       properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                       characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont,
+                       forGlyphRange glyphRange: NSRange) -> Int {
+        guard let storage = layoutManager.textStorage else { return 0 }
+        var changed = false
+        var newProps = [NSLayoutManager.GlyphProperty](repeating: [], count: glyphRange.length)
+        for i in 0..<glyphRange.length {
+            newProps[i] = props[i]
+            let c = charIndexes[i]
+            if c < storage.length, storage.attribute(.uphoraCollapse, at: c, effectiveRange: nil) != nil {
+                newProps[i] = .null
+                changed = true
+            }
+        }
+        guard changed else { return 0 }
+        layoutManager.setGlyphs(glyphs, properties: newProps, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
+        return glyphRange.length
+    }
+}
+
 final class EditorLayoutManager: NSLayoutManager {
     private var gridColor: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.5) }
     /// The cell being typed in. Its text box draws the text, so the table leaves that cell empty.
     var editingCell: CellAddress?
+    /// GitHub View: GitHub's table lines and stripes.
+    var github = false
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
@@ -168,6 +198,40 @@ final class EditorLayoutManager: NSLayoutManager {
         storage.enumerateAttribute(.uphoraTableBlock, in: cr, options: []) { value, r, _ in
             guard let ref = value as? TableRef, let rect = tableRect(ref, range: r, origin: origin) else { return }
             drawTableBlock(ref, in: rect, at: r.location)
+        }
+        // GitHub View: one rounded box behind each whole code block.
+        var boxes: Set<Int> = []
+        storage.enumerateAttribute(.uphoraCodeBlock, in: cr, options: []) { value, r, _ in
+            guard value != nil else { return }
+            var whole = NSRange()
+            _ = storage.attribute(.uphoraCodeBlock, at: r.location, longestEffectiveRange: &whole, in: NSRange(location: 0, length: storage.length))
+            guard boxes.insert(whole.location).inserted else { return }
+            let gr = glyphRange(forCharacterRange: whole, actualCharacterRange: nil)
+            guard gr.length > 0 else { return }
+            let top = lineFragmentRect(forGlyphAt: gr.location, effectiveRange: nil)
+            let bottom = lineFragmentRect(forGlyphAt: NSMaxRange(gr) - 1, effectiveRange: nil)
+            let box = NSRect(x: origin.x, y: origin.y + top.minY, width: min(tc.size.width, 4000), height: bottom.maxY - top.minY)
+            GitHubLook.codeBlock.setFill()
+            NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        }
+        // GitHub View: a line under H1 and H2, and a bar beside quotes.
+        storage.enumerateAttribute(.uphoraRuleBelow, in: cr, options: []) { value, r, _ in
+            guard value != nil else { return }
+            let gr = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            guard gr.length > 0 else { return }
+            let used = lineFragmentUsedRect(forGlyphAt: NSMaxRange(gr) - 1, effectiveRange: nil)
+            let width = min(tc.size.width, 4000)
+            GitHubLook.border.setFill()
+            NSRect(x: origin.x, y: origin.y + used.maxY + 6, width: width, height: 1).fill()
+        }
+        storage.enumerateAttribute(.uphoraQuote, in: cr, options: []) { value, r, _ in
+            guard value != nil else { return }
+            let gr = glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            guard gr.length > 0 else { return }
+            GitHubLook.border.setFill()
+            enumerateLineFragments(forGlyphRange: gr) { rect, used, _, _, _ in
+                NSRect(x: origin.x, y: origin.y + rect.minY, width: 4, height: rect.height).fill()
+            }
         }
         storage.enumerateAttribute(.uphoraImage, in: cr, options: []) { value, r, _ in
             guard let ref = value as? ImageRef, let img = ImageCache.shared.image(ref.url, base: ref.base) else { return }
@@ -189,12 +253,12 @@ final class EditorLayoutManager: NSLayoutManager {
 
     private func drawTableBlock(_ ref: TableRef, in rect: NSRect, at loc: Int) {
         let L = ref.layout
-        let line = NSColor.secondaryLabelColor.withAlphaComponent(0.45)
+        let line = github ? GitHubLook.border : NSColor.secondaryLabelColor.withAlphaComponent(0.45)
         var y = rect.minY
         for (r, row) in ref.cells.enumerated() {
             let h = L.rowHeights[r]
             if r > 0, r % 2 == 0 {
-                NSColor.secondaryLabelColor.withAlphaComponent(0.09).setFill()
+                (github ? GitHubLook.stripe : NSColor.secondaryLabelColor.withAlphaComponent(0.09)).setFill()
                 NSRect(x: rect.minX, y: y, width: rect.width, height: h).fill()
             }
             var x = rect.minX

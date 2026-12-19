@@ -231,12 +231,19 @@ extension EditorController {
         textView.setSelectedRange(NSRange(location: start, length: 0))
     }
 
-    func tableMenu() -> NSMenu {
+    @objc func toggleEnterMovesDown(_ sender: Any?) { Prefs.enterMovesDown.toggle() }
+
+    /// The toolbar's table button menu: Insert Table at the top, then the table tools.
+    func tableMenu(insert: Bool = false) -> NSMenu {
         let m = NSMenu(title: "Table")
         func add(_ t: String, _ a: Selector) {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: "")
             i.target = self
             m.addItem(i)
+        }
+        if insert {
+            add("Insert Table", #selector(fmtTable(_:)))
+            m.addItem(.separator())
         }
         add("Add Row Above", #selector(tblRowAbove(_:)))
         add("Add Row Below", #selector(tblRowBelow(_:)))
@@ -252,6 +259,8 @@ extension EditorController {
         add("Clear Column Alignment", #selector(tblAlignNone(_:)))
         m.addItem(.separator())
         add("Delete Table", #selector(tblDelete(_:)))
+        m.addItem(.separator())
+        add("Enter Moves Down a Cell", #selector(toggleEnterMovesDown(_:)))
         return m
     }
 }

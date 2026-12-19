@@ -58,14 +58,13 @@ extension EditorController {
         let target = (anchor.removingPercentEncoding ?? anchor).lowercased()
         let t = text
         var counts: [String: Int] = [:]
-        var inFence = false
+        var fences = Fences()
         var loc = 0
         while loc < t.length {
             let lr = t.lineRange(for: NSRange(location: loc, length: 0))
             loc = NSMaxRange(lr)
             let line = t.substring(with: lr).trimmingCharacters(in: .newlines)
-            if line.hasPrefix("```") || line.hasPrefix("~~~") { inFence.toggle() }
-            if inFence { continue }
+            if fences.step(line) || fences.inside { continue }
             guard let m = try? NSRegularExpression(pattern: "^#{1,6}[ \\t]+(.*?)[ \\t#]*$").firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { continue }
             let base = githubSlug((line as NSString).substring(with: m.range(at: 1)))
             let n = counts[base, default: 0]

@@ -2,7 +2,24 @@ import AppKit
 
 /// The text box laid over a drawn table cell while typing in it. The table stays drawn, and each change is written back
 /// to the cell's Markdown at once.
-final class CellTextView: NSTextView {}
+final class CellTextView: NSTextView {
+    // Shift-Return and Command-Return always start a new line in the cell, whatever Enter Moves Down a Cell is set to.
+    override func keyDown(with event: NSEvent) {
+        if [36, 76].contains(event.keyCode), !event.modifierFlags.intersection([.shift, .command]).isEmpty {
+            insertText("\n", replacementRange: selectedRange())
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, [36, 76].contains(event.keyCode), event.modifierFlags.contains(.command) {
+            insertText("\n", replacementRange: selectedRange())
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
 
 extension EditorController {
     /// Tables are drawn and typed in through the cell text box. Off in View > Show Markdown and in plain text files.
@@ -125,16 +142,16 @@ extension EditorController {
         guard let ed = cellEditor, let cell = editingCell, let st = ed.textStorage, !ed.hasMarkedText(),
               let b = tableBlock(at: cell.table) else { return }
         let aligns = Table.parse(b, text: text).aligns
-        let styled = MarkdownStyler.cell(ed.string, size: Prefs.size, header: cell.row == 0,
-                                         align: cell.col < aligns.count ? aligns[cell.col] : .none, active: true)
+        let styled = MarkdownStyler.cell(ed.string, size: textSize, header: cell.row == 0,
+                                         align: cell.col < aligns.count ? aligns[cell.col] : .none, active: true, github: previewing)
         st.beginEditing()
         styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length), options: []) { a, r, _ in st.setAttributes(a, range: r) }
         st.endEditing()
         let p = styled.length > 0 ? styled.attribute(.paragraphStyle, at: 0, effectiveRange: nil) : nil
-        let size = Prefs.size
+        let size = textSize
         ed.typingAttributes = [
             .font: cell.row == 0 ? NSFont.boldSystemFont(ofSize: size) : NSFont.systemFont(ofSize: size),
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: previewing ? GitHubLook.text : NSColor.labelColor,
             .paragraphStyle: p ?? MarkdownStyler.paragraph(size: size),
         ]
     }
@@ -156,7 +173,7 @@ extension EditorController {
         return (lr.location + cr.location + lead, raw)
     }
 
-    /// Moves the caret in the Markdown to match the text box, so Table Tools and the format buttons act on this cell.
+    /// Moves the caret in the Markdown to match the text box, so the table tools and the format buttons act on this cell.
     func syncCaretToCell() {
         guard let ed = cellEditor, let cell = editingCell, let b = tableBlock(at: cell.table),
               let (start, raw) = cellSource(cell, in: b) else { return }
@@ -172,7 +189,7 @@ extension EditorController {
         cellSyncing = false
     }
 
-    /// The caret moved in the Markdown, by Find, Undo, Table Tools or the arrow keys. Inside a drawn table the text box follows it.
+    /// The caret moved in the Markdown, by Find, Undo, the table tools or the arrow keys. Inside a drawn table the text box follows it.
     func followCaretIntoTable() {
         guard !cellSyncing else { return }
         guard tablesDrawn else {
@@ -264,6 +281,10 @@ extension EditorController {
         let len = (ed.string as NSString).length
         switch sel {
         case #selector(NSResponder.insertNewline(_:)):
+            guard Prefs.enterMovesDown else {
+                ed.insertText("\n", replacementRange: r)
+                return true
+            }
             endCellRun()
             return tableEnter()
         case #selector(NSResponder.insertTab(_:)):

@@ -9,6 +9,21 @@ extension Notification.Name {
 }
 
 enum Prefs {
+    /// View > Code Colors: code blocks with a language get GitHub's code colors, in both looks.
+    static var codeColors: Bool {
+        get { UserDefaults.standard.object(forKey: "codeColors") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "codeColors")
+            NotificationCenter.default.post(name: .prefsChanged, object: nil)
+        }
+    }
+
+    /// Format > Table > Enter Moves Down a Cell. Off: Enter starts a new line inside the cell being typed in.
+    static var enterMovesDown: Bool {
+        get { UserDefaults.standard.object(forKey: "enterMovesDown") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "enterMovesDown") }
+    }
+
     /// View > Show Markdown: every line shows its Markdown and tables show as text. Off: tables stay drawn while typing in them.
     static var showMarkdown: Bool {
         get { UserDefaults.standard.bool(forKey: "showMarkdown") }
@@ -172,7 +187,7 @@ final class MDDocument: NSDocument {
         c.textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
         c.scroll.contentView.scroll(to: origin)
         c.scroll.reflectScrolledClipView(c.scroll.contentView)
-        c.themeChanged() // redraws the preview when it is showing
+        c.themeChanged() // GitHub View colors follow the chosen theme
     }
 
     /// The file is a Markdown file by its name. New untitled documents count as Markdown.
@@ -233,9 +248,9 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     var toolbarLook: Bool?
     var formatting = false
     var previewing = false
-    let preview: PreviewView
     /// The text box over a table cell while typing in it, and which cell.
     var cellEditor: CellTextView?
+    let collapse = CollapseHidden()
     var editingCell: CellAddress?
     /// Set while Uphora itself moves the caret or writes a cell, so those changes do not move the text box.
     var cellSyncing = false
@@ -247,6 +262,7 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     init(document: MDDocument) {
         let storage = NSTextStorage()
         let layout = EditorLayoutManager()
+        layout.delegate = collapse
         let container = NSTextContainer(size: NSSize(width: 800, height: 1e7))
         container.lineFragmentPadding = 0
         storage.addLayoutManager(layout)
@@ -280,7 +296,6 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
         sv.backgroundColor = .textBackgroundColor
         scroll = sv
 
-        let pv = PreviewView(frame: .zero)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
@@ -288,13 +303,8 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
         sv.frame = holder.bounds
         sv.autoresizingMask = [.width, .height]
         holder.addSubview(sv)
-        pv.frame = holder.bounds
-        pv.autoresizingMask = [.width, .height]
-        pv.isHidden = true
-        holder.addSubview(pv)
         w.contentView = holder
         w.minSize = NSSize(width: 360, height: 240)
-        preview = pv
         super.init(window: w)
         w.toolbar = makeToolbar()
         w.toolbarStyle = .unified
@@ -442,19 +452,34 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
 
     @objc func restyleNow() { restyle() }
 
-    @objc func themeChanged() { if previewing { showPreview() } }
+    @objc func themeChanged() {
+        applyLook()
+        restyle()
+    }
 
-    private func showPreview() {
-        preview.show(markdown: textView.string, baseURL: mdDocument?.fileURL?.deletingLastPathComponent())
+    /// GitHub View: the editor takes GitHub's look and stays editable. GitHub Light and GitHub Dark fix the colors,
+    /// other themes follow macOS.
+    /// GitHub View body text is 16 at the default size 17, like github.com. Bigger and Smaller still scale it.
+    var textSize: CGFloat { previewing ? (Prefs.size * 16 / 17).rounded() : Prefs.size }
+
+    func applyLook() {
+        let bg = previewing ? GitHubLook.background : NSColor.textBackgroundColor
+        textView.backgroundColor = bg
+        scroll.backgroundColor = bg
+        switch (previewing, Themes.current) {
+        case (true, "GitHub Light"): scroll.appearance = NSAppearance(named: .aqua)
+        case (true, "GitHub Dark"): scroll.appearance = NSAppearance(named: .darkAqua)
+        default: scroll.appearance = nil
+        }
+        (textView.layoutManager as? EditorLayoutManager)?.github = previewing
     }
 
     @objc func togglePreview(_ sender: Any?) {
         guard previewing || markdownReady(#selector(togglePreview(_:)), sender) else { return }
         previewing.toggle()
-        if previewing { showPreview() }
-        preview.isHidden = !previewing
-        scroll.isHidden = previewing
-        if !previewing { window?.makeFirstResponder(textView) }
+        applyLook()
+        restyle()
+        textView.setNeedsDisplay(textView.visibleRect)
     }
 
     @objc func refresh() {
@@ -465,7 +490,7 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
     }
 
     private func layoutText() {
-        let size = Prefs.size
+        let size = textSize
         let w = scroll.contentSize.width
         let container = textView.textContainer!
         if Prefs.wrap {
@@ -488,14 +513,22 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
 
     func restyle() {
         guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
-        let size = Prefs.size
+        let size = textSize
         let sel = textView.selectedRange()
-        if mdDocument?.isMarkdown ?? true {
+        if Prefs.showMarkdown, mdDocument?.isMarkdown ?? true {
+            // View > Show Markdown: the raw text, one fixed-width font and size, every mark shown, nothing drawn.
+            storage.setAttributes([
+                .font: NSFont.monospacedSystemFont(ofSize: size * 0.9, weight: .regular),
+                .foregroundColor: previewing ? GitHubLook.text : NSColor.labelColor,
+                .paragraphStyle: MarkdownStyler.paragraph(size: size),
+            ], range: NSRange(location: 0, length: storage.length))
+        } else if mdDocument?.isMarkdown ?? true {
             let cw = textView.textContainer?.containerSize.width ?? 600
             let maxW = cw > 5000 ? 600 : cw
             MarkdownStyler(storage: storage, size: size, selection: sel,
                            baseURL: mdDocument?.fileURL?.deletingLastPathComponent(), maxImageWidth: maxW,
-                           maxTableChars: tableMaxChars, showMarkdown: Prefs.showMarkdown, editingCell: editingCell).run()
+                           maxTableChars: tableMaxChars, showMarkdown: Prefs.showMarkdown, editingCell: editingCell,
+                           github: previewing).run()
         } else {
             storage.setAttributes([
                 .font: NSFont.systemFont(ofSize: size),
@@ -504,8 +537,9 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
             ], range: NSRange(location: 0, length: storage.length))
         }
         textView.typingAttributes = [
-            .font: NSFont.systemFont(ofSize: size),
-            .foregroundColor: NSColor.labelColor,
+            .font: Prefs.showMarkdown && (mdDocument?.isMarkdown ?? true)
+                ? NSFont.monospacedSystemFont(ofSize: size * 0.9, weight: .regular) : NSFont.systemFont(ofSize: size),
+            .foregroundColor: previewing ? GitHubLook.text : NSColor.labelColor,
             .paragraphStyle: MarkdownStyler.paragraph(size: size),
         ]
         lastActive = (storage.string as NSString).lineRange(for: sel)
@@ -515,7 +549,7 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
                 if v != nil { lm.removeTemporaryAttribute(.spellingState, forCharacterRange: r) }
             }
         }
-        (textView as? EditorTextView)?.markdownMode = mdDocument?.isMarkdown ?? true
+        (textView as? EditorTextView)?.markdownMode = (mdDocument?.isMarkdown ?? true) && !Prefs.showMarkdown
         (textView.layoutManager as? EditorLayoutManager)?.editingCell = editingCell
         positionCellEditor()
         updateToolbarKind()
@@ -573,20 +607,6 @@ final class EditorController: NSWindowController, NSTextViewDelegate, NSWindowDe
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu.title == "GitHub View Theme" else { return }
-        menu.removeAllItems()
-        for t in Themes.all() {
-            let i = NSMenuItem(title: t.name, action: #selector(chooseTheme(_:)), keyEquivalent: "")
-            i.target = self
-            i.state = t.name == Themes.current ? .on : .off
-            menu.addItem(i)
-        }
-        menu.addItem(.separator())
-        let open = NSMenuItem(title: "Open Themes Folder", action: #selector(openThemesFolder(_:)), keyEquivalent: "")
-        open.target = self
-        menu.addItem(open)
-    }
 
     /// Right-click on a tab: adds Rename, Save, Duplicate, Copy Path and Open Containing Folder under the macOS tab items, for the clicked tab.
     private func addTabMenuItems(_ menu: NSMenu?) {
@@ -649,14 +669,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    @objc func chooseTheme(_ sender: NSMenuItem) {
-        Themes.current = sender.title
+    /// View > GitHub View Appearance: Auto follows macOS, Light and Dark stay fixed. The tag picks the stored name.
+    @objc func chooseAppearance(_ sender: NSMenuItem) {
+        Themes.current = Themes.builtIn[sender.tag]
         NotificationCenter.default.post(name: .themeChanged, object: nil)
-    }
-
-    @objc func openThemesFolder(_ sender: Any?) {
-        try? FileManager.default.createDirectory(at: Themes.folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(Themes.folder)
     }
 
     private var restored = false
@@ -682,6 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func toggleWrap(_ sender: Any?) { Prefs.wrap.toggle() }
+    @objc func toggleCodeColors(_ sender: Any?) { Prefs.codeColors.toggle() }
     @objc func toggleClickLinks(_ sender: Any?) { Prefs.clickOpensLinks.toggle() }
     @objc func toggleAutosave(_ sender: Any?) { Prefs.autosave.toggle() }
     @objc func toggleQuitOnLastClose(_ sender: Any?) { Prefs.quitOnLastClose.toggle() }
@@ -728,6 +745,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleWrap(_:)) { item.state = Prefs.wrap ? .on : .off }
+        if item.action == #selector(toggleCodeColors(_:)) { item.state = Prefs.codeColors ? .on : .off }
+        if item.action == #selector(chooseAppearance(_:)) {
+            let i = Themes.builtIn.firstIndex(of: Themes.current) ?? 0
+            item.state = item.tag == i ? .on : .off
+        }
         if item.action == #selector(setReloadMode(_:)) {
             item.state = [Prefs.ReloadMode.ask, .always, .never][item.tag] == Prefs.reloadMode ? .on : .off
         }
@@ -822,11 +844,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         view.addItem(.separator())
         add(view, "Show Markdown", #selector(EditorController.toggleShowMarkdown(_:)), "M", [.command, .shift])
         add(view, "Word Wrap", #selector(toggleWrap(_:)), "w", [.command, .option], target: self)
+        add(view, "Code Colors", #selector(toggleCodeColors(_:)), "", target: self)
         add(view, "Markdown Styling in Text Files", #selector(toggleMarkdownInText(_:)), "", target: self)
         add(view, "Click Opens Links", #selector(toggleClickLinks(_:)), "", target: self)
         add(view, "GitHub View", #selector(EditorController.togglePreview(_:)), "p", [.command, .option])
-        let themes = submenu(view, "GitHub View Theme")
-        themes.delegate = self
+        let looks = submenu(view, "GitHub View Appearance")
+        add(looks, "Auto", #selector(chooseAppearance(_:)), "", target: self, tag: 0)
+        add(looks, "Light", #selector(chooseAppearance(_:)), "", target: self, tag: 1)
+        add(looks, "Dark", #selector(chooseAppearance(_:)), "", target: self, tag: 2)
         view.addItem(.separator())
         add(view, "Bigger Text", #selector(bigger(_:)), "+", target: self)
         add(view, "Smaller Text", #selector(smaller(_:)), "-", target: self)
@@ -869,6 +894,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(tbl, "Clear Column Alignment", #selector(EditorController.tblAlignNone(_:)))
         tbl.addItem(.separator())
         add(tbl, "Delete Table", #selector(EditorController.tblDelete(_:)))
+        tbl.addItem(.separator())
+        add(tbl, "Enter Moves Down a Cell", #selector(EditorController.toggleEnterMovesDown(_:)))
 
         let window = submenu(main, "Window")
         add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")

@@ -1,5 +1,23 @@
 import AppKit
 
+/// GitHub View: the editor takes GitHub's colors. Each color has a light and a dark value.
+enum GitHubLook {
+    private static func c(_ light: UInt32, _ dark: UInt32, alpha: CGFloat = 1) -> NSColor {
+        func rgb(_ v: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: alpha)
+        }
+        return NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? rgb(dark) : rgb(light) }
+    }
+    static let text = c(0x1F2328, 0xE6EDF3)
+    static let muted = c(0x59636E, 0x9198A1)
+    static let link = c(0x0969DA, 0x4493F8)
+    static let border = c(0xD1D9E0, 0x3D444D)
+    static let background = c(0xFFFFFF, 0x0D1117)
+    static let codeBlock = c(0xF6F8FA, 0x151B23)
+    static let inlineCode = c(0x818B98, 0x656C76, alpha: 0.2)
+    static let stripe = c(0xF6F8FA, 0x151B23)
+}
+
 /// Applies live markdown styling to a text storage. The text itself is never changed.
 /// Marker characters (#, **, `, and so on) are hidden except on the line the caret is on.
 final class MarkdownStyler {
@@ -15,11 +33,14 @@ final class MarkdownStyler {
     let showMarkdown: Bool
     /// The table cell being typed in: its table's first character, row and column. That cell shows its Markdown.
     let editingCell: CellAddress?
+    /// GitHub View: GitHub's colors, heading sizes, heading lines and quote bars.
+    let github: Bool
     var codeRanges: [NSRange] = []
     var protectedRanges: [NSRange] = []
 
     init(storage: NSTextStorage, size: CGFloat, selection: NSRange, baseURL: URL? = nil, maxImageWidth: CGFloat = 600,
-         maxTableChars: Int = Int.max, inlineOnly: Bool = false, showMarkdown: Bool = false, editingCell: CellAddress? = nil) {
+         maxTableChars: Int = Int.max, inlineOnly: Bool = false, showMarkdown: Bool = false, editingCell: CellAddress? = nil,
+         github: Bool = false) {
         self.storage = storage
         self.text = storage.string as NSString
         self.size = size
@@ -30,6 +51,7 @@ final class MarkdownStyler {
         self.inlineOnly = inlineOnly
         self.showMarkdown = showMarkdown
         self.editingCell = editingCell
+        self.github = github
     }
 
     static func paragraph(size: CGFloat) -> NSMutableParagraphStyle {
@@ -39,15 +61,31 @@ final class MarkdownStyler {
         return p
     }
 
-    private var mono: NSFont { NSFont.monospacedSystemFont(ofSize: size * 0.9, weight: .regular) }
-    private var codeBackground: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.14) }
+    private var mono: NSFont { NSFont.monospacedSystemFont(ofSize: size * (github ? 0.85 : 0.9), weight: .regular) }
+    private var codeBackground: NSColor { github ? GitHubLook.codeBlock : NSColor.secondaryLabelColor.withAlphaComponent(0.14) }
+    private var inlineCodeBackground: NSColor { github ? GitHubLook.inlineCode : codeBackground }
+    /// A line of a code block. GitHub View draws one rounded box behind the whole block, with padding.
+    private var codeLine: [NSAttributedString.Key: Any] {
+        guard github else { return [.font: mono, .backgroundColor: codeBackground, .uphoraCode: true] }
+        let p = MarkdownStyler.paragraph(size: size)
+        p.lineSpacing = size * 0.25
+        p.paragraphSpacing = 0
+        p.firstLineHeadIndent = size
+        p.headIndent = size
+        p.tailIndent = -size
+        return [.font: mono, .paragraphStyle: p, .uphoraCode: true, .uphoraCodeBlock: true]
+    }
+    private var textColor: NSColor { github ? GitHubLook.text : .labelColor }
+    private var mutedColor: NSColor { github ? GitHubLook.muted : .secondaryLabelColor }
 
-    private func marker(_ r: NSRange, active: Bool) {
+    /// Hides a Markdown mark unless its line is active. With collapse the mark takes no width. Fence lines, image lines and inline code backticks keep their tiny size instead, which keeps the line height and the code padding.
+    private func marker(_ r: NSRange, active: Bool, collapse: Bool = true) {
         guard r.length > 0 else { return }
         if active {
             storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: r)
         } else {
             storage.addAttributes([.foregroundColor: NSColor.clear, .font: NSFont.systemFont(ofSize: 0.1)], range: r)
+            if collapse { storage.addAttribute(.uphoraCollapse, value: true, range: r) }
         }
     }
 
@@ -85,7 +123,7 @@ final class MarkdownStyler {
         storage.beginEditing()
         storage.setAttributes([
             .font: base,
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: textColor,
             .paragraphStyle: MarkdownStyler.paragraph(size: size),
         ], range: full)
 
@@ -116,7 +154,9 @@ final class MarkdownStyler {
         }
 
         var loc = 0
-        var inFence = false
+        var fenceLang = ""
+        var fenceStart = 0
+        var fences = Fences()
         while loc < text.length {
             let lineRange = text.lineRange(for: NSRange(location: loc, length: 0))
             loc = NSMaxRange(lineRange)
@@ -126,19 +166,29 @@ final class MarkdownStyler {
             let active = showMarkdown || (selection.location <= NSMaxRange(line) && NSMaxRange(selection) >= line.location)
 
             let lineText = text.substring(with: line)
-            if lineText.hasPrefix("```") || lineText.hasPrefix("~~~") {
-                inFence.toggle()
-                storage.addAttributes([.font: mono, .backgroundColor: codeBackground, .uphoraCode: true], range: line)
+            let wasInside = fences.inside
+            if fences.step(lineText) {
+                if !wasInside {
+                    fenceLang = fences.info
+                    fenceStart = NSMaxRange(lineRange)
+                } else if Prefs.codeColors, line.location > fenceStart {
+                    colorCode(NSRange(location: fenceStart, length: line.location - fenceStart), language: fenceLang)
+                }
+                storage.addAttributes(codeLine, range: github ? lineRange : line)
                 let ticks = lineText.prefix { $0 == "`" || $0 == "~" }.count
-                marker(NSRange(location: line.location, length: ticks), active: active)
+                marker(NSRange(location: line.location, length: ticks), active: active, collapse: false)
                 if line.length > ticks {
-                    storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor,
-                                         range: NSRange(location: line.location + ticks, length: line.length - ticks))
+                    let info = NSRange(location: line.location + ticks, length: line.length - ticks)
+                    // GitHub View hides the language word, like GitHub, until the caret is on that line.
+                    if github { marker(info, active: active, collapse: false) } else {
+                        storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: info)
+                    }
                 }
                 continue
             }
-            if inFence {
-                storage.addAttributes([.font: mono, .backgroundColor: codeBackground, .uphoraCode: true], range: line)
+            if fences.inside {
+                storage.addAttributes(codeLine, range: github ? lineRange : line)
+                if github { storage.addAttribute(.foregroundColor, value: CodeColors.base, range: line) }
                 continue
             }
             if line.length == 0 { continue }
@@ -169,14 +219,14 @@ final class MarkdownStyler {
     }
 
     private func cellString(_ raw: String, header: Bool, align: Align, active: Bool) -> NSAttributedString {
-        MarkdownStyler.cell(Table.cellText(raw), size: size, header: header, align: align, active: active)
+        MarkdownStyler.cell(Table.cellText(raw), size: size, header: header, align: align, active: active, github: github)
     }
 
     /// One table cell, styled the way the drawn table shows it. Active shows the Markdown marks, for the cell being typed in.
-    static func cell(_ t: String, size: CGFloat, header: Bool, align: Align, active: Bool) -> NSAttributedString {
+    static func cell(_ t: String, size: CGFloat, header: Bool, align: Align, active: Bool, github: Bool = false) -> NSAttributedString {
         let st = NSTextStorage(string: t)
         let sel = active ? NSRange(location: 0, length: st.length) : NSRange(location: Int.max / 2, length: 0)
-        let sty = MarkdownStyler(storage: st, size: size, selection: sel, inlineOnly: true)
+        let sty = MarkdownStyler(storage: st, size: size, selection: sel, inlineOnly: true, github: github)
         sty.run()
         let full = NSRange(location: 0, length: st.length)
         if header { sty.addTrait(.boldFontMask, full) }
@@ -258,12 +308,24 @@ final class MarkdownStyler {
                     .paragraphStyle: p,
                     .uphoraImage: ImageRef(url: url, base: baseURL, size: NSSize(width: w2, height: h)),
                 ], range: line)
-                marker(line, active: active)
+                marker(line, active: active, collapse: false)
                 return true
             }
         }
         if let m = reHeading.firstMatch(in: s, range: line) {
             let level = m.range(at: 1).length
+            if github {
+                // GitHub: 2, 1.5, 1.25, 1, 0.875 and 0.85 em, semibold. H1 and H2 have a line under them. H6 is gray.
+                let scale: [CGFloat] = [2.0, 1.5, 1.25, 1.0, 0.875, 0.85]
+                let p = MarkdownStyler.paragraph(size: size)
+                p.paragraphSpacingBefore = size * 0.9
+                p.paragraphSpacing = level <= 2 ? size * 0.75 : size * 0.4
+                storage.addAttributes([.font: NSFont.systemFont(ofSize: size * scale[level - 1], weight: .semibold), .paragraphStyle: p], range: line)
+                if level <= 2 { storage.addAttribute(.uphoraRuleBelow, value: true, range: line) }
+                if level == 6 { storage.addAttribute(.foregroundColor, value: mutedColor, range: line) }
+                marker(m.range, active: active)
+                return false
+            }
             let scale: [CGFloat] = [1.9, 1.6, 1.35, 1.15, 1.05, 1.0]
             let f = NSFont.systemFont(ofSize: size * scale[level - 1], weight: .bold)
             storage.addAttribute(.font, value: f, range: line)
@@ -277,16 +339,17 @@ final class MarkdownStyler {
                 storage.addAttributes([
                     .foregroundColor: NSColor.clear,
                     .strikethroughStyle: NSUnderlineStyle.thick.rawValue,
-                    .strikethroughColor: NSColor.separatorColor,
+                    .strikethroughColor: github ? GitHubLook.border : NSColor.separatorColor,
                 ], range: line)
             }
             return true
         }
         if let m = reQuote.firstMatch(in: s, range: line) {
             let p = MarkdownStyler.paragraph(size: size)
-            p.firstLineHeadIndent = 14
-            p.headIndent = 14
-            storage.addAttributes([.paragraphStyle: p, .foregroundColor: NSColor.secondaryLabelColor], range: line)
+            p.firstLineHeadIndent = github ? size * 1.1 : 14
+            p.headIndent = github ? size * 1.1 : 14
+            storage.addAttributes([.paragraphStyle: p, .foregroundColor: mutedColor], range: line)
+            if github { storage.addAttribute(.uphoraQuote, value: true, range: line) }
             marker(m.range, active: active)
             return false
         }
@@ -296,7 +359,7 @@ final class MarkdownStyler {
             p.firstLineHeadIndent = lead
             p.headIndent = lead + size * 1.5
             storage.addAttribute(.paragraphStyle, value: p, range: line)
-            storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: m.range(at: 2))
+            storage.addAttribute(.foregroundColor, value: github ? textColor : NSColor.controlAccentColor, range: m.range(at: 2))
             let box = m.range(at: 3)
             if box.location != NSNotFound {
                 storage.addAttributes([.foregroundColor: NSColor.controlAccentColor,
@@ -312,6 +375,15 @@ final class MarkdownStyler {
         return false
     }
 
+    /// GitHub View: GitHub's colors on the parts of a code block.
+    private func colorCode(_ r: NSRange, language: String) {
+        guard !language.isEmpty else { return }
+        for (t, cls) in CodeColors.shared.tokens(text.substring(with: r), language: language) {
+            guard t.location >= 0, NSMaxRange(t) <= r.length, let color = CodeColors.color(for: cls) else { continue }
+            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: r.location + t.location, length: t.length))
+        }
+    }
+
     private func overlaps(_ r: NSRange, _ list: [NSRange]) -> Bool {
         list.contains { NSIntersectionRange($0, r).length > 0 }
     }
@@ -323,9 +395,9 @@ final class MarkdownStyler {
 
         for m in reCode.matches(in: s, range: line) {
             codeRanges.append(m.range)
-            storage.addAttributes([.font: mono, .backgroundColor: codeBackground, .uphoraCode: true], range: m.range)
-            marker(NSRange(location: m.range.location, length: 1), active: active)
-            marker(NSRange(location: NSMaxRange(m.range) - 1, length: 1), active: active)
+            storage.addAttributes([.font: mono, .backgroundColor: inlineCodeBackground, .uphoraCode: true], range: m.range)
+            marker(NSRange(location: m.range.location, length: 1), active: active, collapse: false)
+            marker(NSRange(location: NSMaxRange(m.range) - 1, length: 1), active: active, collapse: false)
         }
 
         for m in reEscape.matches(in: s, range: line) where !overlaps(m.range, codeRanges) {
@@ -350,7 +422,7 @@ final class MarkdownStyler {
 
         func linkStyle(_ r: NSRange, url: String) {
             storage.addAttributes([
-                .foregroundColor: NSColor.linkColor,
+                .foregroundColor: github ? GitHubLook.link : NSColor.linkColor,
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
                 .uphoraLink: url,
             ], range: r)

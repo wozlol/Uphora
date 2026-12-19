@@ -230,9 +230,9 @@ extension EditorController {
     // MARK: Enter, Backspace, Tab
 
     private func insideFence(before loc: Int) -> Bool {
-        var open = false
-        for l in text.substring(to: loc).components(separatedBy: "\n") where l.hasPrefix("```") || l.hasPrefix("~~~") { open.toggle() }
-        return open
+        var f = Fences()
+        for l in text.substring(to: loc).components(separatedBy: "\n") { _ = f.step(l) }
+        return f.inside
     }
 
     private func currentLine() -> (content: NSRange, line: String, caret: Int)? {
@@ -359,19 +359,23 @@ extension EditorController: NSUserInterfaceValidations {
                                #selector(fmtLink(_:)), #selector(fmtHeading(_:)), #selector(fmtBullet(_:)), #selector(fmtNumber(_:)),
                                #selector(fmtTask(_:)), #selector(fmtQuote(_:)), #selector(fmtCodeBlock(_:)), #selector(fmtRule(_:))]
         // In a plain text file these stay clickable and offer to save as Markdown first.
+        if a == #selector(toggleEnterMovesDown(_:)) {
+            (item as? NSMenuItem)?.state = Prefs.enterMovesDown ? .on : .off
+            return true
+        }
         if a == #selector(toggleShowMarkdown(_:)) {
             (item as? NSMenuItem)?.state = Prefs.showMarkdown ? .on : .off
-            return !previewing
+            return true
         }
         if a == #selector(togglePreview(_:)) {
             (item as? NSMenuItem)?.state = previewing ? .on : .off
             return true
         }
-        if fmt.contains(a) || a == #selector(fmtTable(_:)) || a == #selector(fmtImage(_:)) { return !previewing }
+        if fmt.contains(a) || a == #selector(fmtTable(_:)) || a == #selector(fmtImage(_:)) { return true }
         let ops: [Selector] = [#selector(tblRowAbove(_:)), #selector(tblRowBelow(_:)), #selector(tblDeleteRow(_:)), #selector(tblColLeft(_:)),
                                #selector(tblColRight(_:)), #selector(tblDeleteCol(_:)), #selector(tblAlignLeft(_:)), #selector(tblAlignCenter(_:)),
                                #selector(tblAlignRight(_:)), #selector(tblAlignNone(_:)), #selector(tblDelete(_:))]
-        if ops.contains(a) { return !previewing && tableContext() != nil }
+        if ops.contains(a) { return tableContext() != nil }
         return true
     }
 }
@@ -405,14 +409,14 @@ extension EditorController: NSToolbarDelegate {
         "table": "tablecells", "image": "photo", "preview": "eye", "bold": "bold", "italic": "italic",
         "strike": "strikethrough", "code": "chevron.left.forwardslash.chevron.right", "link": "link",
         "bullet": "list.bullet", "number": "list.number", "task": "checklist", "quote": "text.quote",
-        "codeblock": "curlybraces", "rule": "minus", "tabletools": "ellipsis.circle",
+        "codeblock": "curlybraces", "rule": "minus",
     ]
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let i = NSToolbarItem.Identifier.self
         return [i.init("style"), .space, i.init("bold"), i.init("italic"), i.init("strike"), i.init("code"), i.init("link"), .space,
                 i.init("bullet"), i.init("number"), i.init("task"), i.init("quote"), .space, i.init("codeblock"), i.init("rule"), .space,
-                i.init("table"), i.init("tabletools"), i.init("image"), .space, i.init("markdown"), i.init("preview")]
+                i.init("table"), i.init("image"), .space, i.init("markdown"), i.init("preview")]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -445,20 +449,19 @@ extension EditorController: NSToolbarDelegate {
             b.state = Prefs.showMarkdown ? .on : .off
             item.view = b
             item.label = "Show Markdown"
-            item.toolTip = "Show Markdown: show every Markdown mark and tables as text"
+            item.toolTip = "Show Markdown: the raw text with every mark, no styling"
             return item
         }
-        if id.rawValue == "tabletools" {
+        if id.rawValue == "table" {
             let mi = NSMenuToolbarItem(itemIdentifier: id)
-            mi.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Table Tools")
-            mi.label = "Table Tools"
-            mi.toolTip = "Table Tools: add and delete rows and columns, align columns"
-            mi.menu = tableMenu()
+            mi.image = NSImage(systemSymbolName: "tablecells", accessibilityDescription: "Table")
+            mi.label = "Table"
+            mi.toolTip = "Table: insert a table, add and delete rows and columns, align columns"
+            mi.menu = tableMenu(insert: true)
             mi.showsIndicator = true
             return mi
         }
         let table: [String: (String, String, Selector)] = [
-            "table": ("tablecells", "Insert Table", #selector(fmtTable(_:))),
             "image": ("photo", "Insert Image", #selector(fmtImage(_:))),
             "preview": ("eye", "GitHub View", #selector(togglePreview(_:))),
             "bold": ("bold", "Bold", #selector(fmtBold(_:))),

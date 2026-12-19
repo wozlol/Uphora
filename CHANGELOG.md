@@ -2,9 +2,14 @@
 
 ## 1.4
 
+- GitHub View is now the editor itself with GitHub's look, so you keep typing in it. View > GitHub View Appearance: Auto, Light or Dark. Text size, link underlines and colors match github.com. The read-only page and custom CSS themes are gone.
+- Code colors like GitHub in code blocks with a language, in both looks. View > Code Colors turns them off.
+- A code block ends only at a matching bare fence, like on GitHub. A fence line with a language inside a block no longer flips the rest of the file.
+- The toolbar's table button holds Insert Table at the top and the table tools below it, in one menu.
+- Hidden marks such as link addresses and ** no longer leave a gap in the text.
 - New app icon: faint lines of text on the white beam.
-- Tables stay drawn while you type in them. Click a cell and type: long text wraps inside the cell and the row grows. Tab, Shift-Tab, Enter and the arrow keys move between cells and out of the table. Option-Return starts a new line in a cell. Esc leaves the table.
-- View > Show Markdown (Shift-Cmd-M), also a toolbar button: shows every Markdown mark and shows tables as text. The choice is remembered.
+- Tables stay drawn while you type in them. Click a cell and type: long text wraps inside the cell and the row grows. Tab, Shift-Tab, Enter and the arrow keys move between cells and out of the table. Shift-Return, Command-Return and Option-Return start a new line in a cell. Format > Table > Enter Moves Down a Cell, on by default, makes Enter start a new line in the cell when turned off. Esc leaves the table.
+- View > Show Markdown (Shift-Cmd-M), also the # toolbar button: the raw text in one fixed-width font, every mark shown, nothing styled. The choice is remembered.
 - Spell check while typing, with the standard macOS underline. Right-click a word for suggestions, Ignore Spelling and Learn Spelling. Code and inline code are skipped.
 - Edit > Spelling and Grammar: Show Spelling and Grammar, Check Document Now, Check Spelling While Typing, Check Grammar With Spelling and Correct Spelling Automatically. The switches are remembered.
 - Right-click a tab for Rename, Save and Duplicate, for the file in that tab, also when the window has only one tab.

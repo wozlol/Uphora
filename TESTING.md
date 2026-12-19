@@ -23,10 +23,12 @@ Run on the installed app from the disk image, not the build folder. Mark each li
 | Revert | Revert to Saved after edits brings back the file on disk |
 | Undo | Type, bold, heading, list, table edits, then Cmd-Z back to the start and Shift-Cmd-Z forward to the end. Text matches each step |
 | Print | Cmd-P shows the document in the print preview |
-| Markdown | Lists, tables, images, checkboxes, links, GitHub View and themes behave as the README says |
+| Markdown | Lists, tables, images, checkboxes, links and GitHub View behave as the README says. A link followed by a period shows no gap |
 | Text files | A .txt opens plain with no Markdown styling |
-| Table Typing | Click a drawn cell and type a long line: the table stays drawn, text wraps in the cell, the row grows. Tab, Shift-Tab, Enter, arrows and Esc move as the README says. Cmd-Z undoes one run of typing in one step. Arrow down from the line above enters the table. Table Tools and Bold act on the cell being typed in |
-| Show Markdown | Shift-Cmd-M and the # button: all marks show, tables show as text. Off again: tables drawn. The toolbar button and menu check match |
+| Table Typing | Click a drawn cell and type a long line: the table stays drawn, text wraps in the cell, the row grows. Tab, Shift-Tab, Enter, arrows and Esc move as the README says. Shift-Return and Cmd-Return add a line in the cell. Enter Moves Down a Cell off: Enter adds a line in the cell. Cmd-Z undoes one run of typing in one step. Arrow down from the line above enters the table. The table button's tools and Bold act on the cell being typed in. The table button menu starts with Insert Table |
+| Show Markdown | Shift-Cmd-M and the # button: raw text in one fixed-width font, no heading sizes, colors or drawn tables, checkboxes do not toggle on click. Off again: tables drawn. The toolbar button and menu check match |
+| GitHub View | Eye button: GitHub colors, heading lines, quote bars, one rounded code box, typing still works. Appearance Auto, Light and Dark each work and stay after quitting. Normal look follows macOS |
+| Code Colors | A ```swift block shows GitHub's code colors in both looks. View > Code Colors off: one color. A ```python line inside a ```no-highlight block stays code |
 | Spelling | Misspelled words in a newly opened file show the standard red dotted underline. Right-click one: suggestions, Ignore Spelling and Learn Spelling work. Code, inline code and drawn tables show no marks. Edit > Spelling and Grammar switches work and stay after quitting |
 | Tab menu | Right-click a tab that is not selected: Rename renames that file, Save saves it, Duplicate copies it. On an untitled tab, Rename and Save ask for a name and place |
 | Light and dark | Switch macOS appearance with a window open |

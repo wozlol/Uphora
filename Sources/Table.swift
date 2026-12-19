@@ -29,6 +29,32 @@ struct CaretCell {
     var offset: Int
 }
 
+/// Code fences, read the way GitHub reads them: a block opens at ``` or ~~~ and ends only at a bare fence
+/// of the same mark that is at least as long. A fence line with a language inside a block is code.
+struct Fences {
+    private(set) var inside = false
+    private var mark: Character = "`"
+    private var length = 0
+    /// Info after the opening fence, such as the language.
+    private(set) var info = ""
+
+    /// Reads one line. True when the line is a fence that opens or closes a block.
+    mutating func step(_ line: String) -> Bool {
+        if !inside {
+            guard line.hasPrefix("```") || line.hasPrefix("~~~") else { return false }
+            mark = line.first!
+            length = line.prefix { $0 == mark }.count
+            info = String(line.dropFirst(length).drop { $0 == " " }.prefix { !$0.isWhitespace })
+            inside = true
+            return true
+        }
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.first == mark, t.count >= length, t.allSatisfy({ $0 == mark }) else { return false }
+        inside = false
+        return true
+    }
+}
+
 enum Table {
     private static func isSpace(_ c: unichar) -> Bool { c == 32 || c == 9 }
 
@@ -93,16 +119,15 @@ enum Table {
             lines.append(NSRange(location: lr.location, length: e - lr.location))
         }
         var blocks: [TableBlock] = []
-        var inFence = false
+        var fences = Fences()
         var i = 0
         while i < lines.count {
             let l = text.substring(with: lines[i])
-            if l.hasPrefix("```") || l.hasPrefix("~~~") {
-                inFence.toggle()
+            if fences.step(l) || fences.inside {
                 i += 1
                 continue
             }
-            if !inFence, l.contains("|"), i + 1 < lines.count {
+            if l.contains("|"), i + 1 < lines.count {
                 let s = text.substring(with: lines[i + 1])
                 if isSeparator(s), splitCells(l as NSString).count == splitCells(s as NSString).count {
                     var rows = [lines[i], lines[i + 1]]
