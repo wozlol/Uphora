@@ -1,8 +1,10 @@
 # Uphora
 
-A small, free Mac editor for Markdown and plain text files. It is made for notes, docs and READMEs, not for code. Open source, no dependencies, Swift and AppKit only.
+A small, free WYSIWYG Markdown editor for Mac. Headings, tables, checkboxes and links show styled as you type, the way GitHub shows them. It is made for notes, docs and READMEs, not for code. Open source, no dependencies, Swift and AppKit only.
 
-**[Download the latest version](https://github.com/wozlol/Uphora/releases/latest)** · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/wozlol/Uphora/issues) · [woz.lol](https://woz.lol)
+Uphora is in beta. Please [report bugs](https://github.com/wozlol/Uphora/issues) you find.
+
+**[Download the latest version](https://github.com/wozlol/Uphora/releases/latest)** · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/wozlol/Uphora/issues) · [Uphora on woz.lol](https://woz.lol/uphora/)
 
 | Feature | How |
 |---|---|
@@ -29,6 +31,8 @@ A small, free Mac editor for Markdown and plain text files. It is made for notes
 2. Drag Uphora onto the Applications folder in the window that opens.
 3. Open Uphora from your Applications folder.
 
+Or install with [Homebrew](https://brew.sh): `brew install --cask wozlol/tap/uphora`
+
 If macOS says it cannot verify the app, that build was not notarized by Apple. Click Done, open System Settings > Privacy & Security, click Open Anyway next to the Uphora message, then enter your password and click Open. After that it opens normally.
 
 Needs an Apple silicon Mac (M1 or newer) and macOS 12 or newer.
@@ -47,6 +51,7 @@ Bug reports and ideas are welcome in [Issues](https://github.com/wozlol/Uphora/i
 |---|---|
 | Build the app | `./build.sh`, output `build/Uphora.app`. Needs Xcode command line tools |
 | Build the installer | `./release.sh`, output `build/Uphora-<version>.dmg`. Signs and notarizes when a Developer ID Application certificate and the `uphora-notary` notarytool profile are present |
+| Update Homebrew | After each GitHub release, set `version` and `sha256` in `Casks/uphora.rb` in [wozlol/homebrew-tap](https://github.com/wozlol/homebrew-tap) |
 | Version | `CFBundleShortVersionString` in `Info.plist` |
 | Icon | `icon/make_icon.swift` |
 
