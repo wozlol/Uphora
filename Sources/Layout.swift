@@ -196,8 +196,9 @@ final class EditorLayoutManager: NSLayoutManager {
             var x = rect.minX
             for (c, cell) in row.enumerated() {
                 let cw = L.colWidths[c]
-                let box = NSRect(x: x + TableLayout.hPad, y: y + TableLayout.vPad, width: cw - 2 * TableLayout.hPad, height: h - 2 * TableLayout.vPad)
-                cell.draw(with: box, options: [.usesLineFragmentOrigin])
+                // Text drawing skips a last line that does not fit the box exactly, so the box is given spare height. The row height already holds every line.
+                let box = NSRect(x: x + TableLayout.hPad, y: y + TableLayout.vPad, width: cw - 2 * TableLayout.hPad, height: h)
+                cell.draw(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading])
                 x += cw
             }
             line.setFill()

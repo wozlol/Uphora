@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2
+
+- Right-click a tab for Copy Path and Open Containing Folder, for the file in that tab.
+- Table cells no longer drop their last line of text at some text sizes.
+
 ## 1.1
 
 - Saving works like other Mac editors. The file changes only when you Save, and closing with unsaved changes asks first.
