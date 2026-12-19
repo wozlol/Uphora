@@ -506,6 +506,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         menu.addItem(open)
     }
 
+    /// Right-click on a tab: adds Copy Path and Open Containing Folder under the macOS tab items, for the file in the clicked tab.
+    private func addTabMenuItems(_ menu: NSMenu?) {
+        guard let menu = menu,
+              let tabItem = menu.items.first(where: { $0.action == #selector(NSWindow.moveTabToNewWindow(_:)) }),
+              let w = tabItem.target as? NSWindow,
+              !menu.items.contains(where: { $0.action == #selector(copyTabPath(_:)) }) else { return }
+        let url = (w.windowController?.document as? NSDocument)?.fileURL
+        menu.addItem(.separator())
+        for (title, action) in [("Copy Path", #selector(copyTabPath(_:))), ("Open Containing Folder", #selector(openTabFolder(_:)))] {
+            let i = NSMenuItem(title: title, action: url == nil ? nil : action, keyEquivalent: "")
+            i.target = self
+            i.representedObject = url
+            menu.addItem(i)
+        }
+    }
+
+    @objc func copyTabPath(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+    }
+
+    @objc func openTabFolder(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     @objc func chooseTheme(_ sender: NSMenuItem) {
         Themes.current = sender.title
         NotificationCenter.default.post(name: .themeChanged, object: nil)
@@ -520,6 +547,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         buildMenu()
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] n in
+            self?.addTabMenuItems(n.object as? NSMenu)
+        }
         restored = Session.start()
     }
 
