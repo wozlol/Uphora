@@ -37,7 +37,15 @@ Uphora is in beta. Please [report bugs](https://github.com/wozlol/Uphora/issues)
 2. Drag Uphora onto the Applications folder in the window that opens.
 3. Open Uphora from your Applications folder.
 
-Or install with [Homebrew](https://brew.sh): `brew install --cask wozlol/tap/uphora`
+Or install with [Homebrew](https://brew.sh):
+
+```sh
+brew tap wozlol/tap
+brew trust wozlol/tap
+brew install --cask wozlol/tap/uphora
+```
+
+The trust line is needed on Homebrew 7 and newer, once.
 
 If macOS says it cannot verify the app, that build was not notarized by Apple. Click Done, open System Settings > Privacy & Security, click Open Anyway next to the Uphora message, then enter your password and click Open. After that it opens normally.
 
